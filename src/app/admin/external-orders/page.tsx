@@ -355,11 +355,10 @@ export default function ExternalOrdersAdmin() {
         );
       })
       .sort((a, b) => {
-        const doneA = isDone(a);
-        const doneB = isDone(b);
-        if (doneA !== doneB) return doneA ? 1 : -1;
-        // غير المسلَّمة: الأقرب تسليماً أولاً — المسلَّمة: الأحدث أولاً
-        return doneA ? deliveryMs(b) - deliveryMs(a) : deliveryMs(a) - deliveryMs(b);
+        // الأحدث بالبداية والأقدم بالأخير
+        const tA = toMillis(a.createdAt) || toMillis(a.deliveryDate) || 0;
+        const tB = toMillis(b.createdAt) || toMillis(b.deliveryDate) || 0;
+        return tB - tA;
       });
   }, [orders, searchQuery, statusFilter]);
 

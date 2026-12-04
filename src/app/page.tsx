@@ -8,6 +8,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { useCart } from "@/context/CartContext";
 import NotificationBadge from "@/components/NotificationBadge";
 import { useAuth } from "@/context/AuthContext";
+import { CURRENT_RELEASE } from "@/lib/appVersion";
 import dynamic from "next/dynamic";
 const AdminDashboard = dynamic(() => import("@/components/AdminDashboard"), { ssr: false });
 
@@ -72,6 +73,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
   const [currentBanner, setCurrentBanner] = useState(0);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const router = useRouter();
   const { items: cartItems } = useCart();
   const cartItemCount = cartItems.reduce((total: number, item: any) => total + item.quantity, 0);
@@ -154,15 +156,63 @@ export default function Home() {
           HEADER
       ══════════════════════════════ */}
       <header className="sticky top-0 z-40 px-5 pt-14 pb-4 glass border-b border-white/50 dark:border-white/5 shadow-sm">
-        <div className="flex items-center justify-center gap-3 mb-4">
+        <div className="flex items-center justify-center gap-3 mb-2">
           {/* Logo */}
           <div className="relative w-16 h-16 drop-shadow-xl shrink-0">
             <Image src="/cp-logo-sm.png" alt="كيك الأميرة" fill className="object-contain" priority />
           </div>
           <div className="text-right flex flex-col justify-center">
-            <h1 className="text-2xl font-black gradient-text-brand leading-normal py-1 mb-1.5">كيك الأميرة</h1>
+            <h1 className="text-2xl font-black gradient-text-brand leading-normal py-1 mb-1">كيك الأميرة</h1>
             <p className="text-[11px] text-gray-500 dark:text-gray-400 font-bold bg-white/50 dark:bg-white/5 px-3 py-1 rounded-full border border-white/40 dark:border-white/10 inline-flex items-center justify-center gap-1">Cake Princess <Crown className="w-3 h-3 text-[#D4AF37]"/></p>
           </div>
+        </div>
+
+        {/* Version & Update Reasons Bar right under كيك الأميرة */}
+        <div className="flex flex-col items-center mb-3">
+          <button
+            type="button"
+            onClick={() => setShowReleaseNotes((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 text-[11px] font-black text-rose-700 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/50 transition cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3 text-[#FF3366]" />
+            <span>تحديث {CURRENT_RELEASE.version}</span>
+            <span className="opacity-60">•</span>
+            <span className="font-bold truncate max-w-[180px] sm:max-w-xs">{CURRENT_RELEASE.title}</span>
+            <Info className="w-3 h-3 opacity-80 shrink-0" />
+          </button>
+
+          {showReleaseNotes && (
+            <div className="mt-2 w-full max-w-md p-3.5 rounded-2xl bg-white/95 dark:bg-zinc-900/95 border border-rose-200 dark:border-rose-800/70 shadow-lg text-right space-y-2 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between gap-2 border-b border-gray-100 dark:border-zinc-800 pb-1.5">
+                <span className="text-xs font-black text-gray-900 dark:text-white">
+                  🚀 التحديث {CURRENT_RELEASE.version} ({CURRENT_RELEASE.date})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowReleaseNotes(false)}
+                  className="text-[11px] font-black text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                >
+                  إغلاق ✕
+                </button>
+              </div>
+              <div className="text-[11px] font-black text-[#FF3366]">
+                {CURRENT_RELEASE.title}
+              </div>
+              <div className="space-y-1">
+                <span className="text-[10px] font-black text-gray-500 dark:text-gray-400 block">
+                  أسباب وما تم في هذا التحديث:
+                </span>
+                <ul className="space-y-1 text-[11px] font-bold text-gray-700 dark:text-gray-300">
+                  {CURRENT_RELEASE.reasons.map((r, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span className="text-emerald-500 shrink-0">✓</span>
+                      <span>{r}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Search */}

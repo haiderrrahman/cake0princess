@@ -222,7 +222,7 @@ function AdminHubContent() {
   
   // External Orders filter, sort and pagination state (10 orders per page)
   const [extSearch, setExtSearch] = useState("");
-  const [extSort, setExtSort] = useState<"newest" | "oldest" | "delivery_asc" | "delivery_desc">("delivery_asc");
+  const [extSort, setExtSort] = useState<"newest" | "oldest" | "delivery_asc" | "delivery_desc">("newest");
   const [extPage, setExtPage] = useState(1);
   const EXT_PAGE_SIZE = 10;
 
@@ -1131,55 +1131,55 @@ function AdminHubContent() {
     }
     return true;
   }).sort((a, b) => {
+    const parseDateMs = (d: any, fallbackMs = 0) => {
+      if (!d) return fallbackMs;
+      if (typeof d === "number") return d;
+      if (d.toDate) return d.toDate().getTime();
+      if (typeof d.seconds === "number") return d.seconds * 1000;
+      const parsed = new Date(d).getTime();
+      return isNaN(parsed) ? fallbackMs : parsed;
+    };
+
+    const createdA = parseDateMs(a.createdAt, parseDateMs(a.deliveryDate, 0));
+    const createdB = parseDateMs(b.createdAt, parseDateMs(b.deliveryDate, 0));
+
+    // الترتيب الافتراضي: الأحدث بالبداية والأقدم بالأخير
+    if (extSort === "newest") {
+      return createdB - createdA;
+    }
+    if (extSort === "oldest") {
+      return createdA - createdB;
+    }
+
     const isBlacklistedA = blacklistedCustomers.includes(a.customerName || "") || blacklistedCustomers.includes(a.customerPhone || "");
     const isBlacklistedB = blacklistedCustomers.includes(b.customerName || "") || blacklistedCustomers.includes(b.customerPhone || "");
-    
+
     if (isBlacklistedA && !isBlacklistedB) return 1;
     if (!isBlacklistedA && isBlacklistedB) return -1;
 
     const isDeliveredA = a.status === 'delivered' || a.status === 'completed';
     const isDeliveredB = b.status === 'delivered' || b.status === 'completed';
-    
     const isCancelledA = a.status === 'cancelled';
     const isCancelledB = b.status === 'cancelled';
-
     const isFinishedA = isDeliveredA || isCancelledA;
     const isFinishedB = isDeliveredB || isCancelledB;
-    
+
     const isDebtA = isDeliveredA && a.paidAmount !== undefined && Number(a.paidAmount) !== Number(a.price) && !a.isDebtSettled;
     const isDebtB = isDeliveredB && b.paidAmount !== undefined && Number(b.paidAmount) !== Number(b.price) && !b.isDebtSettled;
 
-    if (isDebtA && !isDebtB) return -1; // Debt goes up
+    if (isDebtA && !isDebtB) return -1;
     if (!isDebtA && isDebtB) return 1;
 
-    // normal finished (delivered without debt, or cancelled) goes down
     if (isFinishedA && !isDebtA && (!isFinishedB || isDebtB)) return 1;
     if (isFinishedB && !isDebtB && (!isFinishedA || isDebtA)) return -1;
 
-    const parseDate = (d: any) => {
-      if (!d) return new Date(8640000000000000);
-      if (d.toDate) return d.toDate();
-      if (d.seconds) return new Date(d.seconds * 1000); // Fix for JSON stringified Firebase Timestamps
-      const parsed = new Date(d);
-      return isNaN(parsed.getTime()) ? new Date(8640000000000000) : parsed;
-    };
-
-    if (extSort === "newest") {
-      const d1 = parseDate(a.createdAt);
-      const d2 = parseDate(b.createdAt);
-      return d2.getTime() - d1.getTime();
-    }
-    if (extSort === "oldest") {
-      const d1 = parseDate(a.createdAt);
-      const d2 = parseDate(b.createdAt);
-      return d1.getTime() - d2.getTime();
-    }
     if (extSort === "delivery_asc" || extSort === "delivery_desc") {
-      const d1 = parseDate(a.deliveryDate);
-      const d2 = parseDate(b.deliveryDate);
-      return extSort === "delivery_asc" ? d1.getTime() - d2.getTime() : d2.getTime() - d1.getTime();
+      const FAR = 8640000000000000;
+      const d1 = parseDateMs(a.deliveryDate, FAR);
+      const d2 = parseDateMs(b.deliveryDate, FAR);
+      return extSort === "delivery_asc" ? d1 - d2 : d2 - d1;
     }
-    return 0;
+    return createdB - createdA;
   });
 
   const tabTitles: Record<string, {title: string, subtitle: string}> = {
