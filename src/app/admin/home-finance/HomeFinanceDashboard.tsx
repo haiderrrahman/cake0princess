@@ -2305,18 +2305,50 @@ setEditFuturePlan(null);
   // ──────────────────────────────────────────
   // BILL HANDLERS
   // ──────────────────────────────────────────
-  const handleSaveBill = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSaveBill = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (billAttachUploading) return;
     const fd = new FormData(e.currentTarget);
     const isEdit = !!editBill;
+    const billId = isEdit ? editBill!.id : Date.now().toString();
+    const existingBill = isEdit ? (bills.find((b) => b.id === editBill!.id) || editBill!) : null;
+    let nextAttachments: BillAttachment[] = existingBill ? [...(existingBill.attachments || [])] : [];
+
+    if (billAttachPreview) {
+      setBillAttachUploading(true);
+      try {
+        const cleanMonths = Math.max(1, Math.min(24, Number(billAttachMonths) || 1));
+        const attId = `att_${Date.now()}`;
+        const uploadedUrl = await uploadImageResiliently(
+          "receipts",
+          `bill_${billId}_${attId}`,
+          billAttachPreview
+        );
+        nextAttachments = [
+          {
+            id: attId,
+            url: uploadedUrl,
+            months: cleanMonths,
+            ...(billAttachPeriod.trim() ? { periodLabel: billAttachPeriod.trim() } : {}),
+            date: new Date().toISOString(),
+          },
+          ...nextAttachments,
+        ];
+      } catch {
+        toast.error("تعذر رفع صورة الفاتورة، تم حفظ بيانات الفاتورة فقط");
+      } finally {
+        setBillAttachUploading(false);
+      }
+    }
+
     const item: Bill = {
-      id: isEdit ? editBill!.id : Date.now().toString(),
+      id: billId,
       name: fd.get("name") as string,
       category: fd.get("category") as string,
       amount: Number(fd.get("amount")),
       paid: isEdit ? editBill!.paid : false,
       paidDates: isEdit ? editBill!.paidDates : [],
-      attachments: isEdit ? (editBill!.attachments || []) : [],
+      attachments: nextAttachments,
       paymentType: (fd.get("paymentType") as "مسبق" | "لاحق") || "مسبق",
       createdAt: isEdit ? editBill!.createdAt : new Date().toISOString(),
     };
@@ -2330,11 +2362,17 @@ setEditFuturePlan(null);
       const updated = [...bills, item];
       setBills(updated);
       syncToFirebase("bills", updated);
-      toast.success("تم إضافة الفاتورة");
+      toast.success(billAttachPreview ? "تم إضافة الفاتورة وإرفاق صورتها 📎" : "تم إضافة الفاتورة");
     }
+    setBillAttachPreview("");
+    setBillAttachOriginal("");
+    setBillAttachDidAutoCrop(false);
+    setBillAttachPeriod("");
+    setBillAttachMonths(1);
+    setBillCropTarget(null);
     setShowBillModal(false);
     setEditBill(null);
-};
+  };
 
   const handlePayBill = (bill: Bill) => {
     setBillCropTarget(null);
@@ -9018,250 +9056,252 @@ setEditTrip(null);
                   <option value="لاحق">دفع لاحق (يستحق في الشهر التالي)</option>
                 </select>
               </div>
-              <button type="submit" className="w-full bg-gradient-to-l from-amber-500 to-yellow-500 text-white font-black py-3.5 rounded-xl shadow-lg mt-2 active:scale-[0.98] transition">
-                حفظ التعديلات
+
+              {/* Optional Bill Image Attachment (متاح عند الإضافة والتعديل) */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 space-y-3">
+                <div className="text-xs font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-amber-500" />
+                  <span>إرفاق صورة الفاتورة (اختياري — لشهر أو شهرين أو أكثر)</span>
+                </div>
+
+                <div>
+                  <div className="grid grid-cols-5 gap-1.5 mb-2">
+                    {[
+                      { m: 1, l: "شهر" },
+                      { m: 2, l: "شهرين" },
+                      { m: 3, l: "3 أشهر" },
+                      { m: 6, l: "6 أشهر" },
+                      { m: 12, l: "سنة" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.m}
+                        type="button"
+                        onClick={() => setBillAttachMonths(opt.m)}
+                        className={`py-1.5 rounded-xl text-[11px] font-black border transition ${
+                          billAttachMonths === opt.m
+                            ? "bg-amber-500 text-white border-amber-600 shadow-sm"
+                            : "bg-white dark:bg-zinc-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-zinc-700"
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={billAttachMonths}
+                      onChange={(e) => setBillAttachMonths(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                      placeholder="عدد الأشهر"
+                      className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-black text-gray-800 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={billAttachPeriod}
+                      onChange={(e) => setBillAttachPeriod(e.target.value)}
+                      placeholder="الفترة (مثلاً: شهر 11 و 12)"
+                      className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {billAttachPreview ? (
+                  <div className="space-y-2">
+                    <div className="relative rounded-2xl overflow-hidden border-2 border-amber-400 bg-white dark:bg-zinc-900">
+                      <img
+                        src={billAttachPreview}
+                        alt="معاينة الفاتورة المرفقة"
+                        className="w-full max-h-44 object-contain"
+                      />
+                      {billAttachDidAutoCrop && (
+                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[9px] font-black shadow">
+                          ✂️ تم قص الفاتورة
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillAttachPreview("");
+                          setBillAttachOriginal("");
+                          setBillAttachDidAutoCrop(false);
+                          setBillCropTarget(null);
+                        }}
+                        className="absolute top-2 left-2 p-1.5 rounded-full bg-red-500 text-white shadow"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillCropTrim({ top: 0, bottom: 0, left: 0, right: 0 });
+                          setBillCropTarget(billCropTarget === "edit" ? null : "edit");
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-amber-300 dark:border-zinc-700 text-[10px] font-black text-amber-800 dark:text-amber-200"
+                      >
+                        ✂️ تعديل قص الفاتورة
+                      </button>
+                      {billAttachOriginal && billAttachPreview !== billAttachOriginal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBillAttachPreview(billAttachOriginal);
+                            setBillAttachDidAutoCrop(false);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-gray-300"
+                        >
+                          إرجاع الأصلية
+                        </button>
+                      )}
+                    </div>
+
+                    {billCropTarget === "edit" && (
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-amber-300 dark:border-zinc-700 space-y-2">
+                        <div className="text-[10px] font-black text-gray-600 dark:text-gray-300">
+                          قص الحواف لأخذ ورقة الفاتورة فقط (%):
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-[10px] font-bold text-gray-600 dark:text-gray-300">
+                          {(
+                            [
+                              { k: "top", l: "أعلى" },
+                              { k: "bottom", l: "أسفل" },
+                              { k: "right", l: "يمين" },
+                              { k: "left", l: "يسار" },
+                            ] as const
+                          ).map((side) => (
+                            <label key={side.k} className="flex flex-col gap-0.5">
+                              <span>{side.l}: {billCropTrim[side.k]}%</span>
+                              <input
+                                type="range"
+                                min={0}
+                                max={35}
+                                value={billCropTrim[side.k]}
+                                onChange={(e) =>
+                                  setBillCropTrim((prev) => ({ ...prev, [side.k]: Number(e.target.value) }))
+                                }
+                                className="accent-amber-500"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleApplyBillManualCrop("edit")}
+                          className="w-full py-1.5 rounded-lg bg-amber-500 text-white text-[11px] font-black"
+                        >
+                          تطبيق القص ✂️
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>تصوير الفاتورة</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => handleBillFileSelect(e, "edit")}
+                      />
+                    </label>
+                    <label className="py-2 px-3 rounded-xl bg-white dark:bg-zinc-800 border border-amber-300 dark:border-zinc-700 text-amber-800 dark:text-amber-200 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>اختيار صورة</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleBillFileSelect(e, "edit")}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {editBill && billAttachPreview && (
+                  <button
+                    type="button"
+                    disabled={billAttachUploading}
+                    onClick={() => handleAddBillAttachment(bills.find((b) => b.id === editBill.id) || editBill)}
+                    className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow transition"
+                  >
+                    {billAttachUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{billAttachUploading ? "جاري الرفع..." : `إرفاق هذه الصورة الآن (${monthsLabel(billAttachMonths)}) ✅`}</span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={billAttachUploading}
+                className="w-full bg-gradient-to-l from-amber-500 to-yellow-500 disabled:opacity-60 text-white font-black py-3.5 rounded-xl shadow-lg mt-2 active:scale-[0.98] transition flex items-center justify-center gap-2"
+              >
+                {billAttachUploading && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{billAttachUploading ? "جاري الحفظ والرفع..." : editBill ? "حفظ التعديلات" : "حفظ الفاتورة"}</span>
               </button>
             </form>
 
-            {/* Optional Bill Attachments Section inside Edit Modal */}
+            {/* Saved Attachments Gallery when editing */}
             {editBill && (() => {
               const liveBill = bills.find((b) => b.id === editBill.id) || editBill;
               const atts = liveBill.attachments || [];
+              if (atts.length === 0) return null;
               return (
-                <div className="pt-3 border-t border-gray-200 dark:border-zinc-800 space-y-3">
-                  <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 space-y-3">
-                    <div className="text-xs font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                      <ImageIcon className="w-4 h-4 text-amber-500" />
-                      <span>إرفاق صورة فاتورة (اختياري — لشهر أو شهرين أو أكثر)</span>
-                    </div>
-
-                    <div>
-                      <div className="grid grid-cols-5 gap-1.5 mb-2">
-                        {[
-                          { m: 1, l: "شهر" },
-                          { m: 2, l: "شهرين" },
-                          { m: 3, l: "3 أشهر" },
-                          { m: 6, l: "6 أشهر" },
-                          { m: 12, l: "سنة" },
-                        ].map((opt) => (
-                          <button
-                            key={opt.m}
-                            type="button"
-                            onClick={() => setBillAttachMonths(opt.m)}
-                            className={`py-1.5 rounded-xl text-[11px] font-black border transition ${
-                              billAttachMonths === opt.m
-                                ? "bg-amber-500 text-white border-amber-600 shadow-sm"
-                                : "bg-white dark:bg-zinc-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-zinc-700"
-                            }`}
-                          >
-                            {opt.l}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={24}
-                          value={billAttachMonths}
-                          onChange={(e) => setBillAttachMonths(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
-                          placeholder="عدد الأشهر"
-                          className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-black text-gray-800 dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          value={billAttachPeriod}
-                          onChange={(e) => setBillAttachPeriod(e.target.value)}
-                          placeholder="الفترة (مثلاً: شهر 11 و 12)"
-                          className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-bold text-gray-800 dark:text-white"
-                        />
-                      </div>
-                    </div>
-
-                    {billAttachPreview ? (
-                      <div className="space-y-2">
-                        <div className="relative rounded-2xl overflow-hidden border-2 border-amber-400 bg-white dark:bg-zinc-900">
-                          <img
-                            src={billAttachPreview}
-                            alt="معاينة الفاتورة المرفقة"
-                            className="w-full max-h-44 object-contain"
-                          />
-                          {billAttachDidAutoCrop && (
-                            <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[9px] font-black shadow">
-                              ✂️ تم قص الفاتورة
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBillAttachPreview("");
-                              setBillAttachOriginal("");
-                              setBillAttachDidAutoCrop(false);
-                              setBillCropTarget(null);
-                            }}
-                            className="absolute top-2 left-2 p-1.5 rounded-full bg-red-500 text-white shadow"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBillCropTrim({ top: 0, bottom: 0, left: 0, right: 0 });
-                              setBillCropTarget(billCropTarget === "edit" ? null : "edit");
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-amber-300 dark:border-zinc-700 text-[10px] font-black text-amber-800 dark:text-amber-200"
-                          >
-                            ✂️ تعديل قص الفاتورة
-                          </button>
-                          {billAttachOriginal && billAttachPreview !== billAttachOriginal && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBillAttachPreview(billAttachOriginal);
-                                setBillAttachDidAutoCrop(false);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-gray-300"
-                            >
-                              إرجاع الأصلية
-                            </button>
-                          )}
-                        </div>
-
-                        {billCropTarget === "edit" && (
-                          <div className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-amber-300 dark:border-zinc-700 space-y-2">
-                            <div className="text-[10px] font-black text-gray-600 dark:text-gray-300">
-                              قص الحواف لأخذ ورقة الفاتورة فقط (%):
-                            </div>
-                            <div className="grid grid-cols-2 gap-2 text-[10px] font-bold text-gray-600 dark:text-gray-300">
-                              {(
-                                [
-                                  { k: "top", l: "أعلى" },
-                                  { k: "bottom", l: "أسفل" },
-                                  { k: "right", l: "يمين" },
-                                  { k: "left", l: "يسار" },
-                                ] as const
-                              ).map((side) => (
-                                <label key={side.k} className="flex flex-col gap-0.5">
-                                  <span>{side.l}: {billCropTrim[side.k]}%</span>
-                                  <input
-                                    type="range"
-                                    min={0}
-                                    max={35}
-                                    value={billCropTrim[side.k]}
-                                    onChange={(e) =>
-                                      setBillCropTrim((prev) => ({ ...prev, [side.k]: Number(e.target.value) }))
-                                    }
-                                    className="accent-amber-500"
-                                  />
-                                </label>
-                              ))}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyBillManualCrop("edit")}
-                              className="w-full py-1.5 rounded-lg bg-amber-500 text-white text-[11px] font-black"
-                            >
-                              تطبيق القص ✂️
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>تصوير الفاتورة</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            className="hidden"
-                            onChange={(e) => handleBillFileSelect(e, "edit")}
-                          />
-                        </label>
-                        <label className="py-2 px-3 rounded-xl bg-white dark:bg-zinc-800 border border-amber-300 dark:border-zinc-700 text-amber-800 dark:text-amber-200 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>اختيار صورة</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => handleBillFileSelect(e, "edit")}
-                          />
-                        </label>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={!billAttachPreview || billAttachUploading}
-                      onClick={() => handleAddBillAttachment(liveBill)}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow transition"
-                    >
-                      {billAttachUploading && <Loader2 className="w-4 h-4 animate-spin" />}
-                      <span>
-                        {billAttachUploading
-                          ? "جاري رفع الفاتورة..."
-                          : `إرفاق هذه الفاتورة (${monthsLabel(billAttachMonths)}) ✅`}
-                      </span>
-                    </button>
+                <div className="pt-3 border-t border-gray-200 dark:border-zinc-800 space-y-2">
+                  <div className="text-xs font-black text-gray-700 dark:text-gray-300">
+                    📁 الفواتير المرفقة سابقاً ({atts.length})
                   </div>
-
-                  {atts.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-black text-gray-700 dark:text-gray-300">
-                        📁 الفواتير المرفقة ({atts.length})
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {atts.map((att) => (
-                          <div
-                            key={att.id}
-                            className="rounded-2xl overflow-hidden border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900 flex flex-col"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewImageUrl({
-                                  url: att.url,
-                                  title: `فاتورة ${liveBill.name} — ${monthsLabel(att.months)}${att.periodLabel ? ` (${att.periodLabel})` : ""}`,
-                                  allUrls: atts.map((x) => x.url),
-                                })
-                              }
-                              className="relative h-24 w-full bg-black/5 overflow-hidden cursor-pointer"
-                            >
-                              <img src={att.url} alt={att.periodLabel || liveBill.name} className="w-full h-full object-cover" />
-                              <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black shadow">
-                                {monthsLabel(att.months)}
-                              </span>
-                            </button>
-                            <div className="p-2 flex items-center justify-between gap-1">
-                              <div className="min-w-0">
-                                {att.periodLabel && (
-                                  <div className="text-[10px] font-black text-gray-800 dark:text-gray-200 truncate">
-                                    {att.periodLabel}
-                                  </div>
-                                )}
-                                <div className="text-[9px] font-bold text-gray-400">
-                                  {new Date(att.date).toLocaleDateString("ar-IQ")}
-                                </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {atts.map((att) => (
+                      <div
+                        key={att.id}
+                        className="rounded-2xl overflow-hidden border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900 flex flex-col"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewImageUrl({
+                              url: att.url,
+                              title: `فاتورة ${liveBill.name} — ${monthsLabel(att.months)}${att.periodLabel ? ` (${att.periodLabel})` : ""}`,
+                              allUrls: atts.map((x) => x.url),
+                            })
+                          }
+                          className="relative h-24 w-full bg-black/5 overflow-hidden cursor-pointer"
+                        >
+                          <img src={att.url} alt={att.periodLabel || liveBill.name} className="w-full h-full object-cover" />
+                          <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black shadow">
+                            {monthsLabel(att.months)}
+                          </span>
+                        </button>
+                        <div className="p-2 flex items-center justify-between gap-1">
+                          <div className="min-w-0">
+                            {att.periodLabel && (
+                              <div className="text-[10px] font-black text-gray-800 dark:text-gray-200 truncate">
+                                {att.periodLabel}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteBillAttachment(liveBill.id, att.id)}
-                                className="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-500 shrink-0"
-                                title="حذف المرفق"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                            )}
+                            <div className="text-[9px] font-bold text-gray-400">
+                              {new Date(att.date).toLocaleDateString("ar-IQ")}
                             </div>
                           </div>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBillAttachment(liveBill.id, att.id)}
+                            className="p-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-500 shrink-0"
+                            title="حذف المرفق"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    ))}
+                  </div>
                 </div>
               );
             })()}
