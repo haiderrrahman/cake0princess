@@ -1394,10 +1394,6 @@ export default function HomeFinanceDashboard() {
 
   const allIncomes = useMemo(() => [...incomes, ...cakeDebtIncomes], [incomes, cakeDebtIncomes]);
 
-  const cycleStartStr = selectedCycle
-    ? `${selectedCycle.start.getFullYear()}-${String(selectedCycle.start.getMonth() + 1).padStart(2, '0')}-${String(selectedCycle.start.getDate()).padStart(2, '0')}`
-    : "";
-
   const totalIncome = allIncomes
     .filter(i => isInCycle(i.date))
     .reduce((s, i) => s + (Number(i.amount) || 0), 0);
@@ -1407,19 +1403,6 @@ export default function HomeFinanceDashboard() {
   const totalExpensesAmt = allExpenses
     .filter(e => isInCycle(e.date))
     .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-
-  // الرصيد المرحّل التراكمي من جميع الدورات السابقة (كل دخل قبل بداية هذه الدورة ناقص كل مصروف قبل بداية هذه الدورة)
-  // أي إضافة أو تعديل أو حذف في أي دورة سابقة ينعكس فوراً في الرصيد الصافي!
-  const carryoverBalance = useMemo(() => {
-    if (!cycleStartStr) return 0;
-    const priorIncome = allIncomes
-      .filter(i => i.date && i.date.split("T")[0] < cycleStartStr)
-      .reduce((s, i) => s + (Number(i.amount) || 0), 0);
-    const priorExpenses = allExpenses
-      .filter(e => e.date && e.date.split("T")[0] < cycleStartStr)
-      .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    return priorIncome - priorExpenses;
-  }, [allIncomes, allExpenses, cycleStartStr]);
 
   const categorySpendingMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1734,8 +1717,8 @@ export default function HomeFinanceDashboard() {
   const unpaidInstallmentsMonthly = installments.filter(i => isInstallmentOwedThisCycle(i)).reduce((s, i) => s + i.monthlyInstallment, 0);
   const unpaidObligations = unpaidBillsAmt + unpaidInstallmentsMonthly;
 
-  // الرصيد الصافي التراكمي = الرصيد المرحّل من الدورات السابقة + دخل هذه الدورة - مصاريف هذه الدورة
-  const balance = carryoverBalance + totalIncome - totalExpensesAmt;
+  // بناءً على طلبك السابق: يتم خصم القسط أو الفاتورة فقط عند دفعها (لتصبح ضمن المصاريف) لمنع الخصم المزدوج
+  const balance = totalIncome - totalExpensesAmt;
 
   // ── التنبؤ الذكي والتحذيرات (expenseInsights.ts) ──
   const homeInsights = useMemo(() => {
@@ -1744,13 +1727,13 @@ export default function HomeFinanceDashboard() {
       expenses: allExpenses as any,
       cycleStart: selectedCycle.start,
       cycleEnd: selectedCycle.end,
-      income: Math.max(0, totalIncome + Math.max(0, carryoverBalance)),
+      income: totalIncome,
       obligations: unpaidObligations,
       budgetLimits: settings.budgetLimits,
       seed: dailySeed() + insightShuffle,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allExpenses, selectedCycleId, totalIncome, carryoverBalance, unpaidObligations, settings.budgetLimits, insightShuffle]);
+  }, [allExpenses, selectedCycleId, totalIncome, unpaidObligations, settings.budgetLimits, insightShuffle]);
 
   // ذاكرة الأسعار (آخر سعر + المحل + أرخص مكان) — تُبنى فقط والنافذة مفتوحة
   const priceBook = useMemo(
@@ -5011,19 +4994,6 @@ setEditTrip(null);
                   </>
                 )}
               </div>
-              {!dataLoading && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                  <span className={`px-2 py-0.5 rounded-lg border ${carryoverBalance < 0 ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300" : "bg-white/80 dark:bg-white/10 border-purple-200/70 dark:border-white/15 text-purple-800 dark:text-purple-200"}`}>
-                    مرحّل من السابق: {carryoverBalance >= 0 ? "+" : ""}{fmt(carryoverBalance)} د.ع
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-300">
-                    دخل الدورة: {fmt(totalIncome)} د.ع
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/40 text-rose-700 dark:text-rose-300">
-                    مصاريفها: {fmt(totalExpensesAmt)} د.ع
-                  </span>
-                </div>
-              )}
             </div>
             
             <div className="flex flex-col gap-2 w-full md:w-auto">
@@ -5348,7 +5318,7 @@ setEditTrip(null);
                   type="button"
                   onClick={async () => {
                     const ok = await customConfirm(
-                      "هل أنت متأكد من إنهاء الدورة المالية الحالية يدوياً وبدء دورة جديدة من اليوم؟ سيتم ترحيل الرصيد الصافي المتبقي تلقائياً إلى الدورة الجديدة.",
+                      "هل أنت متأكد من إنهاء الدورة المالية الحالية يدوياً وبدء دورة جديدة من اليوم؟",
                       { confirmText: "إنهاء وبدء دورة جديدة", cancelText: "إلغاء" }
                     );
                     if (!ok) return;
@@ -5366,7 +5336,7 @@ setEditTrip(null);
                     syncToFirebase("settings", nextSettings);
 
                     setTimeout(() => setSelectedCycleId(todayStr), 60);
-                    toast.success("تم إنهاء الدورة بنجاح وبدء دورة جديدة مع ترحيل الرصيد تلقائياً ✅");
+                    toast.success("تم إنهاء الدورة بنجاح وبدء دورة جديدة ✅");
                   }}
                   className="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white rounded-xl px-3.5 py-1.5 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-sm cursor-pointer"
                 >
@@ -5379,12 +5349,10 @@ setEditTrip(null);
               {(expenses.length > 0 || incomes.length > 0) && totalExpensesAmt === 0 && totalIncome === 0 && selectedCycleId === cycles[0]?.id && (
                 <div className="relative z-10 bg-indigo-50 dark:bg-indigo-500/20 backdrop-blur-md border border-indigo-200 dark:border-indigo-400/50 rounded-2xl p-4 text-center mb-3.5 shadow-sm dark:shadow-lg">
                   <div className="flex justify-center items-center gap-2 mb-1">
-                    <span className="text-indigo-950 dark:text-indigo-100 font-black text-sm">مرحباً! بدأت دورة مالية جديدة 🗓️</span>
+                    <span className="text-indigo-950 dark:text-indigo-100 font-black text-sm">مرحباً! لقد بدأت دورة مالية جديدة فارغة 🗓️</span>
                   </div>
                   <p className="text-indigo-800/80 dark:text-indigo-200/80 font-bold text-xs mt-1">
-                    {carryoverBalance !== 0
-                      ? `تم ترحيل رصيدك الصافي من الدورات السابقة (${carryoverBalance >= 0 ? "+" : ""}${fmt(carryoverBalance)} د.ع) تلقائياً ضمن رصيدك الحالي. ولمراجعة مصاريف الدورة السابقة اخترها من القائمة أعلاه.`
-                      : "أنت الآن في دورة شهرية جديدة. لرؤية مصاريفك وإدخالاتك السابقة، قم بتغيير الدورة المالية من القائمة المنسدلة في الأعلى."}
+                    أنت الآن في دورة شهرية جديدة. لرؤية مصاريفك وإدخالاتك السابقة، قم بتغيير الدورة المالية من القائمة المنسدلة في الأعلى (اختر الدورة السابقة).
                   </p>
                 </div>
               )}
