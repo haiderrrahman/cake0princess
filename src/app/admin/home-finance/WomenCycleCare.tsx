@@ -1027,10 +1027,9 @@ function SettingsModal({
 }) {
   const [cycleLength, setCycleLength] = useState(String(settings.cycleLength));
   const [periodDuration, setPeriodDuration] = useState(String(settings.periodDuration));
+  const [useManualCycleLength, setUseManualCycleLength] = useState<boolean>(settings.useManualCycleLength !== false);
   const [email, setEmail] = useState(settings.customEmail || "");
   const [notes, setNotes] = useState(settings.notes || "");
-
-  const usingHistory = insight.stats.basis === "history";
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1044,16 +1043,49 @@ function SettingsModal({
       toast.error("مدة الحيض يجب أن تكون بين 1 و15 يوماً");
       return;
     }
-    onSave({ cycleLength: c, periodDuration: p, customEmail: email.trim().toLowerCase(), notes: notes.trim() });
+    onSave({
+      cycleLength: c,
+      periodDuration: p,
+      useManualCycleLength,
+      customEmail: email.trim().toLowerCase(),
+      notes: notes.trim(),
+    });
   };
 
   return (
     <ModalShell title={`إعدادات ${settings.memberName}`} onClose={onClose}>
       <form onSubmit={submit} className="p-5 space-y-4">
-        <div className="rounded-2xl bg-gray-50 dark:bg-zinc-800/60 p-3 text-[11px] font-medium leading-relaxed text-gray-600 dark:text-gray-300">
-          {usingHistory
-            ? `التوقعات تُحسب الآن من السجل الفعلي (متوسط ${insight.stats.avgCycle} يوماً). القيم أدناه تُستخدم فقط إذا لم يتوفر سجل كافٍ.`
-            : "لا يوجد سجل كافٍ بعد، لذلك تُستخدم القيم أدناه للتوقع حتى تُسجَّل دورتان."}
+        <div className="space-y-2">
+          <label className="block text-xs font-black text-gray-700 dark:text-gray-200">طريقة حساب موعد الدورة القادمة</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setUseManualCycleLength(true)}
+              className={`py-2 px-2.5 rounded-xl text-[11px] font-black border transition ${
+                useManualCycleLength
+                  ? "bg-rose-500 border-rose-600 text-white shadow-sm"
+                  : "bg-gray-50 dark:bg-zinc-800 border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-gray-300"
+              }`}
+            >
+              🎯 حسب الفترة المحددة (مثلاً 28 يوم)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUseManualCycleLength(false)}
+              className={`py-2 px-2.5 rounded-xl text-[11px] font-black border transition ${
+                !useManualCycleLength
+                  ? "bg-rose-500 border-rose-600 text-white shadow-sm"
+                  : "bg-gray-50 dark:bg-zinc-800 border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-gray-300"
+              }`}
+            >
+              📊 تلقائي من متوسط السجل
+            </button>
+          </div>
+          <div className="rounded-2xl bg-gray-50 dark:bg-zinc-800/60 p-2.5 text-[11px] font-medium leading-relaxed text-gray-600 dark:text-gray-300">
+            {useManualCycleLength
+              ? `سيتم الحساب بدقة كل ${cycleLength || 28} يوماً من تاريخ آخر دورة، بمدة حيض ${periodDuration || 5} أيام.`
+              : `سيتم حساب الموعد تلقائياً من متوسط السجل الفعلي (المتوسط الحالي: ${insight.stats.avgCycle} يوماً).`}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">

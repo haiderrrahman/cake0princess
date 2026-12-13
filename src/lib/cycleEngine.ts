@@ -35,10 +35,12 @@ export type CycleHistoryItem = PeriodEntry;
 
 export interface CycleMemberSettings {
   memberName: string;
-  /** المدة المعتادة للحيض — تُستخدم فقط عند غياب سجل كافٍ */
+  /** المدة المعتادة للحيض */
   periodDuration: number;
-  /** الطول المعتاد للدورة — يُستخدم فقط عند غياب سجل كافٍ */
+  /** الطول المعتاد للدورة (مثلاً 28 يوماً) */
   cycleLength: number;
+  /** true (افتراضي) = الحساب الدقيق حسب طول الدورة المحدد يدوياً (مثلاً كل 28 يوم)، false = متوسط السجل الفعلي */
+  useManualCycleLength?: boolean;
   /** أحدث تاريخ بداية (مشتق من السجل؛ محفوظ للتوافق) */
   lastPeriodDate: string;
   customEmail?: string;
@@ -310,6 +312,7 @@ export function emptyCycleSettings(memberName: string): CycleMemberSettings {
     memberName,
     periodDuration: DEFAULT_PERIOD_DURATION,
     cycleLength: DEFAULT_CYCLE_LENGTH,
+    useManualCycleLength: true,
     lastPeriodDate: "",
     customEmail: "",
     notes: "",
@@ -340,6 +343,7 @@ export function sanitizeSettings(raw: any, memberName: string): CycleMemberSetti
     memberName,
     periodDuration: clampInt(raw.periodDuration, 1, MAX_PERIOD_DAYS, DEFAULT_PERIOD_DURATION),
     cycleLength: clampInt(raw.cycleLength, COUNTED_CYCLE_MIN, COUNTED_CYCLE_MAX, DEFAULT_CYCLE_LENGTH),
+    useManualCycleLength: raw.useManualCycleLength !== false,
     lastPeriodDate: history[0]?.startDate || "",
     customEmail: typeof raw.customEmail === "string" ? raw.customEmail.trim() : "",
     notes: typeof raw.notes === "string" ? raw.notes : "",
@@ -367,10 +371,13 @@ export function computeStats(settings: CycleMemberSettings): CycleStats {
   const sample = cycles.filter((c) => c.counted).slice(0, SAMPLE_CYCLES).map((c) => c.length);
 
   const manualCycle = clampInt(settings.cycleLength, COUNTED_CYCLE_MIN, COUNTED_CYCLE_MAX, DEFAULT_CYCLE_LENGTH);
-  const basis: CycleStats["basis"] = sample.length > 0 ? "history" : "manual";
-  const avgCycle = sample.length > 0 ? Math.round(mean(sample)) : manualCycle;
-  const minCycle = sample.length > 0 ? Math.min(...sample) : avgCycle;
-  const maxCycle = sample.length > 0 ? Math.max(...sample) : avgCycle;
+  const manualPeriod = clampInt(settings.periodDuration, 1, MAX_PERIOD_DAYS, DEFAULT_PERIOD_DURATION);
+  const useManual = settings.useManualCycleLength !== false;
+
+  const basis: CycleStats["basis"] = !useManual && sample.length > 0 ? "history" : "manual";
+  const avgCycle = basis === "history" ? Math.round(mean(sample)) : manualCycle;
+  const minCycle = basis === "history" ? Math.min(...sample) : manualCycle;
+  const maxCycle = basis === "history" ? Math.max(...sample) : manualCycle;
   const variation = maxCycle - minCycle;
 
   const durations = history
@@ -378,12 +385,13 @@ export function computeStats(settings: CycleMemberSettings): CycleStats {
     .filter((d): d is number => d !== null && d >= 1 && d <= MAX_PERIOD_DAYS)
     .slice(0, SAMPLE_CYCLES);
   const avgPeriod =
-    durations.length > 0
+    basis === "history" && durations.length > 0
       ? Math.round(mean(durations))
-      : clampInt(settings.periodDuration, 1, MAX_PERIOD_DAYS, DEFAULT_PERIOD_DURATION);
+      : manualPeriod;
 
   let confidence: CycleStats["confidence"] = "low";
-  if (sample.length >= 4 && variation <= 7) confidence = "high";
+  if (basis === "manual") confidence = "high";
+  else if (sample.length >= 4 && variation <= 7) confidence = "high";
   else if (sample.length >= 2) confidence = "medium";
 
   return { cycles, sampleSize: sample.length, avgCycle, minCycle, maxCycle, variation, avgPeriod, basis, confidence };
@@ -480,7 +488,10 @@ export function calculateCycleStatus(
   const next = addDaysToDateString(last, stats.avgCycle);
   let earliest: string;
   let latestDate: string;
-  if (stats.sampleSize >= 3) {
+  if (stats.basis === "manual") {
+    earliest = next;
+    latestDate = next;
+  } else if (stats.sampleSize >= 3) {
     earliest = addDaysToDateString(last, Math.min(stats.minCycle, stats.avgCycle));
     latestDate = addDaysToDateString(last, Math.max(stats.maxCycle, stats.avgCycle));
   } else {
