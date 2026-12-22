@@ -106,7 +106,7 @@ interface Bill {
   amount: number;
   dueDay?: number; // day of month
   paid: boolean;
-  paidDates: { date: string; amount: number; expenseId: string; cycleId?: string; receiptUrl?: string; months?: number }[];
+  paidDates: { date: string; amount: number; expenseId?: string; cycleId?: string; receiptUrl?: string; months?: number; offBudget?: boolean }[];
   attachments?: BillAttachment[];
   paymentType?: "مسبق" | "لاحق";
   createdAt: string;
@@ -680,6 +680,7 @@ export default function HomeFinanceDashboard() {
     receiptOriginal?: string;
     didAutoCrop?: boolean;
     periodLabel?: string;
+    offBudget?: boolean;
   } | null>(null);
   const [isPayingBill, setIsPayingBill] = useState(false);
 
@@ -2449,6 +2450,7 @@ setEditFuturePlan(null);
       receiptOriginal: "",
       didAutoCrop: false,
       periodLabel: "",
+      offBudget: false,
     });
   };
 
@@ -2558,7 +2560,7 @@ setEditFuturePlan(null);
 
   const confirmPayBill = async () => {
     if (!payBillData || isPayingBill) return;
-    const { bill, amount, months, receiptPreview, periodLabel } = payBillData;
+    const { bill, amount, months, receiptPreview, periodLabel, offBudget } = payBillData;
     
     const actualAmount = Number(amount);
     if (isNaN(actualAmount) || actualAmount <= 0) { toast.error("مبلغ غير صحيح"); return; }
@@ -2566,35 +2568,40 @@ setEditFuturePlan(null);
 
     setIsPayingBill(true);
     try {
-      const expenseId = Date.now().toString();
+      const batchId = Date.now().toString();
+      const expenseId = offBudget ? "" : batchId;
       let uploadedReceiptUrl: string | undefined;
       if (receiptPreview) {
         uploadedReceiptUrl = await uploadImageResiliently(
           "receipts",
-          `bill_${bill.id}_${expenseId}`,
+          `bill_${bill.id}_${batchId}`,
           receiptPreview
         );
       }
 
-      const expense: Expense = {
-        id: expenseId, 
-        name: `فاتورة: ${bill.name}${months > 1 ? ` (${monthsLabel(months)})` : ""}`,
-        category: bill.category, 
-        amount: actualAmount,
-        date: today(), 
-        createdAt: new Date().toISOString(),
-        ...(uploadedReceiptUrl ? { receiptUrl: uploadedReceiptUrl, receiptImages: [uploadedReceiptUrl] } : {}),
-      };
-      
-      const updatedExpenses = [expense, ...expenses];
-      setExpenses(updatedExpenses);
-      syncToFirebase("expenses", updatedExpenses);
+      if (!offBudget) {
+        const expense: Expense = {
+          id: expenseId, 
+          name: `فاتورة: ${bill.name}${months > 1 ? ` (${monthsLabel(months)})` : ""}`,
+          category: bill.category, 
+          amount: actualAmount,
+          date: today(), 
+          createdAt: new Date().toISOString(),
+          ...(uploadedReceiptUrl ? { receiptUrl: uploadedReceiptUrl, receiptImages: [uploadedReceiptUrl] } : {}),
+        };
+        
+        const updatedExpenses = [expense, ...expenses];
+        setExpenses(updatedExpenses);
+        syncToFirebase("expenses", updatedExpenses);
+      }
 
       const targetCycleIds = getNextUnpaidCycleIds(bill, selectedCycleId, months);
+      const payTimestamp = new Date().toISOString();
       const newPayments = targetCycleIds.map(cycleId => ({
-        date: new Date().toISOString(),
+        date: payTimestamp,
         amount: actualAmount / months,
-        expenseId,
+        ...(expenseId ? { expenseId } : {}),
+        ...(offBudget ? { offBudget: true } : {}),
         cycleId,
         months,
         ...(uploadedReceiptUrl ? { receiptUrl: uploadedReceiptUrl } : {}),
@@ -2602,12 +2609,12 @@ setEditFuturePlan(null);
 
       const newAttachment: BillAttachment | null = uploadedReceiptUrl
         ? {
-            id: `att_${expenseId}`,
+            id: `att_${batchId}`,
             url: uploadedReceiptUrl,
             months,
             ...(periodLabel?.trim() ? { periodLabel: periodLabel.trim() } : {}),
-            date: new Date().toISOString(),
-            expenseId,
+            date: payTimestamp,
+            ...(expenseId ? { expenseId } : {}),
           }
         : null;
 
@@ -2622,15 +2629,49 @@ setEditFuturePlan(null);
       
       setPayBillData(null);
       toast.success(
-        `تم سداد ${actualAmount.toLocaleString("ar-IQ")} د.ع عن فاتورة ${bill.name}${
-          uploadedReceiptUrl ? " وإرفاق صورة الفاتورة 📎" : ""
-        }`
+        offBudget
+          ? `تم توثيق دفع فاتورة ${bill.name} كدفع سابق (بدون خصم من الرصيد) ✅`
+          : `تم سداد ${actualAmount.toLocaleString("ar-IQ")} د.ع عن فاتورة ${bill.name}${
+              uploadedReceiptUrl ? " وإرفاق صورة الفاتورة 📎" : ""
+            }`
       );
     } catch {
       toast.error("حدث خطأ أثناء حفظ الدفع أو رفع الصورة");
     } finally {
       setIsPayingBill(false);
     }
+  };
+
+  const handleDetachBillPaymentFromBudget = async (bill: Bill, paymentIndex: number) => {
+    const pay = bill.paidDates[paymentIndex];
+    if (!pay) return;
+    const ok = await customConfirm(
+      `تحويل دفعة فاتورة «${bill.name}» (${fmt(pay.amount)} د.ع) إلى "دفع سابق / خارج الميزانية"؟\nسيتم حذف خصمها من المصاريف مع إبقاء الفاتورة مسددة.`,
+      { confirmText: "نعم، إلغاء أثرها من الرصيد", cancelText: "إلغاء" }
+    );
+    if (!ok) return;
+
+    if (pay.expenseId) {
+      const nextExpenses = expenses.filter(e => e.id !== pay.expenseId);
+      if (nextExpenses.length !== expenses.length) {
+        setExpenses(nextExpenses);
+        syncToFirebase("expenses", nextExpenses);
+      }
+    }
+
+    const updatedBills = bills.map(x => {
+      if (x.id !== bill.id) return x;
+      const nextPaidDates = x.paidDates.map((p, idx) => {
+        const sameBatch = pay.expenseId ? p.expenseId === pay.expenseId : idx === paymentIndex;
+        if (!sameBatch) return p;
+        const { expenseId: _removed, ...rest } = p;
+        return { ...rest, offBudget: true };
+      });
+      return { ...x, paidDates: nextPaidDates };
+    });
+    setBills(updatedBills);
+    syncToFirebase("bills", updatedBills);
+    toast.success("تم تحويل دفعة الفاتورة إلى دفع سابق وإزالة خصمها من الرصيد ✅");
   };
 
   const handleUndoBillPayment = (bill: Bill) => {
@@ -2645,7 +2686,9 @@ setEditFuturePlan(null);
     
     const updatedBills = bills.map(x => {
       if (x.id === bill.id) {
-        const remainingPayments = x.paidDates.filter(p => p.expenseId !== lastPayment.expenseId);
+        const remainingPayments = lastPayment.expenseId
+          ? x.paidDates.filter(p => p.expenseId !== lastPayment.expenseId)
+          : x.paidDates.filter(p => p.date !== lastPayment.date);
         return { 
           ...x, 
           paid: remainingPayments.length > 0, 
@@ -5026,15 +5069,10 @@ setEditTrip(null);
         </div>
       )}
 
-      {/* ═══════════════ MODERN LUXURY HEADER (COMPACT & CLEAN) ═══════════════ */}
-      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-10 pb-4 px-4 sm:px-6 overflow-hidden shadow-lg border-b border-white/10 transition-colors">
-        {/* Glow Blobs */}
-        <div className="absolute top-0 right-0 w-80 h-80 bg-purple-500/20 blur-[110px] rounded-full -translate-y-1/2 translate-x-1/4 pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-64 h-64 bg-pink-500/15 blur-[90px] rounded-full translate-y-1/2 -translate-x-1/4 pointer-events-none" />
-
-        {/* Back + Brand Header */}
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-2">
-          <div className="flex items-center gap-3.5">
+      {/* ═══════════════ CLEAN COMPACT HEADER ═══════════════ */}
+      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-8 pb-3.5 px-4 sm:px-6 overflow-hidden shadow-md border-b border-white/10 transition-colors">
+        <div className="relative z-10 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link 
               href="/admin" 
               prefetch={true}
@@ -5044,154 +5082,53 @@ setEditTrip(null);
                   window.history.back();
                 }
               }}
-              className="w-10 h-10 bg-white/10 dark:bg-white/5 rounded-2xl flex items-center justify-center backdrop-blur-md border border-white/20 hover:bg-white/20 transition shrink-0 active:scale-95 text-white shadow-sm"
+              className="w-9 h-9 bg-white/10 rounded-xl flex items-center justify-center border border-white/15 hover:bg-white/20 transition shrink-0 active:scale-95 text-white"
               title="رجوع للوحة التحكم"
             >
-              <ArrowRight className="w-5 h-5 text-white" />
+              <ArrowRight className="w-4.5 h-4.5 text-white" />
             </Link>
-            
-            <div className="w-12 h-12 rounded-2xl overflow-hidden shadow-lg border-2 border-white/80 shrink-0 bg-white/95 p-1 flex items-center justify-center ring-4 ring-white/10">
-              <img src="/cp-logo-sm.png" alt="كيك الأميرة" className="w-full h-full object-contain" />
-            </div>
 
-            <div className="flex-1">
-              <div className="flex items-center gap-2 flex-wrap mb-1">
-                <span className="bg-gradient-to-r from-pink-500/25 to-purple-500/25 text-pink-200 border border-pink-400/30 px-3 py-0.5 rounded-full text-[11px] font-black shadow-xs flex items-center gap-1.5 backdrop-blur-md">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>🏡 منزل حيدر وإيمان</span>
-                </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-base sm:text-lg font-black text-white tracking-tight truncate">
+                  إدارة المنزل
+                </h1>
                 <button
                   type="button"
                   onClick={handleForceSync}
-                  title="مزامنة فورية حية بين الموبايل والحاسوب - انقر للتحديث الفوري"
-                  className="bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/40 px-2.5 py-0.5 rounded-full text-[10px] font-black shadow-xs flex items-center gap-1.5 backdrop-blur-md transition active:scale-95 cursor-pointer"
+                  title="مزامنة فورية"
+                  className="bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/30 px-2 py-0.5 rounded-full text-[10px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0"
                 >
-                  <span className={`w-2 h-2 rounded-full ${isSyncing ? "bg-amber-400 animate-spin" : "bg-emerald-400 animate-pulse"}`} />
-                  <span>{isSyncing ? "جاري المزامنة... ⏳" : "متزامن لحظياً ☁️"}</span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${isSyncing ? "bg-amber-400 animate-spin" : "bg-emerald-400"}`} />
+                  <span>{isSyncing ? "مزامنة..." : "متزامن"}</span>
                 </button>
-                <span className="text-purple-300/80 text-[11px] font-bold">
-                  {new Date().toLocaleDateString("ar-IQ", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
-                </span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                إدارة ميزانية ومصاريف المنزل
-              </h1>
             </div>
           </div>
 
-          {/* Quick Header Navigation Badges */}
-          <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("familyNeeds");
-                setActiveFamilyMember("إيمان");
-                setShowWomenHealthSection(true);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-500/30 to-rose-500/30 border border-pink-400/40 hover:border-pink-300 text-pink-200 text-xs font-black backdrop-blur-md transition active:scale-95 flex items-center gap-1.5 shadow-sm cursor-pointer hover:bg-pink-500/40"
-            >
-              <Flower2 className="w-3.5 h-3.5 text-pink-400 animate-spin-slow" />
-              <span>صحة العائلة 🌸</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowExpenseModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white text-xs font-black shadow-md shadow-rose-500/30 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>تسجيل مصروف 💸</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowExpenseModal(true)}
+            className="px-3 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white text-xs font-black shadow-md shadow-rose-500/25 active:scale-95 transition flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>مصروف</span>
+          </button>
         </div>
 
         {/* Reminder Banner for 11th & 21st */}
         {(new Date().getDate() === 11 || new Date().getDate() === 21) && (
-          <div className="relative z-10 bg-rose-600/90 backdrop-blur-md border border-rose-400/80 rounded-2xl p-3.5 text-center mt-3 shadow-lg shadow-rose-500/20 animate-pulse">
-            <div className="flex justify-center items-center gap-2 mb-1">
-              <AlertCircle className="w-5 h-5 text-white" />
-              <span className="text-white font-black text-sm">تذكير تسديد الالتزامات 🗓️</span>
-            </div>
-            <p className="text-rose-100 font-bold text-xs">
-              اليوم هو {new Date().getDate()} في الشهر. يرجى التأكد من تسديد الديون والأقساط المطلوبة لهذا الشهر.
-            </p>
+          <div className="relative z-10 bg-rose-600/90 border border-rose-400/70 rounded-xl px-3 py-2 text-center mt-2.5">
+            <span className="text-white font-black text-xs">
+              🗓️ تذكير يوم {new Date().getDate()}: راجع تسديد الديون والأقساط لهذا الشهر.
+            </span>
           </div>
         )}
       </div>
 
-      {/* ═══════════════ TOP MAIN BALANCE (FULL ON OVERVIEW, COMPACT STRIP ON SUB-TABS) ═══════════════ */}
-      <div className="px-3 sm:px-5 pt-3">
-        {activeTab === "overview" ? (
-          <div className="bg-gradient-to-br from-indigo-50/90 via-purple-50/80 to-pink-50/80 dark:from-indigo-500/20 dark:via-purple-500/20 dark:to-pink-500/20 backdrop-blur-xl rounded-[1.8rem] p-4 sm:p-5 border border-purple-200/60 dark:border-white/20 shadow-md dark:shadow-2xl relative overflow-hidden group">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                  <div className="p-1.5 bg-white dark:bg-white/10 rounded-xl shadow-sm backdrop-blur-md">
-                    <Wallet className="w-4 h-4 text-purple-600 dark:text-purple-200" />
-                  </div>
-                  <span className="text-purple-900 dark:text-purple-100 text-xs sm:text-sm font-black tracking-wide">الرصيد الصافي للشهر</span>
-                  
-                  {/* Financial Health Score Pill */}
-                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
-                    smartFinancialIntelligence.healthScore >= 80 
-                      ? "bg-emerald-100 border-emerald-300 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-300"
-                      : smartFinancialIntelligence.healthScore >= 50
-                        ? "bg-amber-100 border-amber-300 text-amber-800 dark:bg-amber-500/20 dark:border-amber-400/50 dark:text-amber-300"
-                        : "bg-rose-100 border-rose-300 text-rose-800 dark:bg-rose-500/20 dark:border-rose-400/50 dark:text-rose-300"
-                  }`}>
-                    نبض الميزانية: {smartFinancialIntelligence.healthScore}/100
-                  </span>
-                </div>
-
-                <div className={`text-3xl sm:text-4xl font-black tracking-tight ${balance < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-300"}`}>
-                  {dataLoading ? (
-                    <span className="opacity-40 animate-pulse text-2xl">جاري الحساب...</span>
-                  ) : (
-                    <>
-                      {fmt(balance)} <span className="text-lg sm:text-xl font-bold text-slate-500 dark:text-white/50">د.ع</span>
-                    </>
-                  )}
-                </div>
-                {!dataLoading && cycleStartStr > rolloverAnchorStr && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-                    <span className={`px-2 py-0.5 rounded-lg border ${carryoverBalance < 0 ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300" : "bg-white/80 dark:bg-white/10 border-purple-200/70 dark:border-white/15 text-purple-800 dark:text-purple-200"}`}>
-                      مرحّل: {carryoverBalance >= 0 ? "+" : ""}{fmt(carryoverBalance)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-300">
-                      دخل: {fmt(totalIncome)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/40 text-rose-700 dark:text-rose-300">
-                      مصروف: {fmt(totalExpensesAmt)}
-                    </span>
-                  </div>
-                )}
-              </div>
-              
-              <div className="flex flex-col gap-1.5 w-full md:w-auto">
-                {dataLoading ? (
-                  <div className="flex items-center gap-2 bg-white/80 dark:bg-white/10 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-slate-200 dark:border-white/20">
-                    <span className="text-slate-600 dark:text-white/70 text-xs font-black animate-pulse">جاري فحص الميزانية...</span>
-                  </div>
-                ) : balance < 0 ? (
-                  <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-rose-200 dark:border-rose-500/40">
-                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span className="text-rose-800 dark:text-rose-200 text-xs font-black">تجاوزت الميزانية المحددة لهذا الشهر!</span>
-                  </div>
-                ) : balance >= unpaidObligations ? (
-                  <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-emerald-200 dark:border-emerald-500/40">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="text-emerald-800 dark:text-emerald-200 text-xs font-black">الرصيد يغطي جميع الالتزامات بنجاح</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 bg-amber-50 dark:bg-amber-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-amber-200 dark:border-amber-500/40">
-                    <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
-                    <span className="text-amber-800 dark:text-amber-200 text-xs font-black">الرصيد لا يكفي لكل الالتزامات المعلقة</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
+      {/* شريط رصيد مختصر يظهر فقط في التبويبات الفرعية */}
+      {activeTab !== "overview" && (
+        <div className="px-3 sm:px-4 pt-3">
           <button
             type="button"
             onClick={() => setActiveTab("overview")}
@@ -5208,8 +5145,8 @@ setEditTrip(null);
               نبض {smartFinancialIntelligence.healthScore}/100
             </span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* ═══════════════ الأقسام الخمسة (هيكل المنزل الجديد) ═══════════════ */}
       {(() => {
@@ -5348,13 +5285,14 @@ setEditTrip(null);
           />
         )}
 
-        {/* STATS BANNER (المتوفر والنواقص — مخفي في تبويبات الراتب لمنع التكرار مع ملخص الراتب) */}
+        {/* STATS BANNER (المتوفر والنواقص — للمخزون والنواقص فقط بدون تكرار) */}
         {(() => {
           if (
             activeTab === "overview" ||
             activeTab === "futurePlans" ||
             activeTab === "familyNeeds" ||
             activeTab === "iraqLotto" ||
+            activeTab === "expenses" ||
             activeTab === "income" ||
             activeTab === "bills" ||
             activeTab === "installments" ||
@@ -5392,11 +5330,6 @@ setEditTrip(null);
             const totalAvailVal = inventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0) + carInventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0) + travelInventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0);
             availCard = { title: "إجمالي المتوفر (منزل وعائلة)", count: totalAvailQty, countLabel: "عنصر متوفر", value: totalAvailVal, color: "emerald", icon: "📦" };
             shortCard = { title: "إجمالي النواقص والاحتياجات", count: totalShortQty, countLabel: "طلب/عنصر ناقص", value: totalNeedsAmt, color: "orange", icon: "🚨" };
-          } else if (activeTab === "expenses") {
-            const currentExps = allExpenses.filter(e => isInCycle(e.date));
-            const totalExpVal = currentExps.reduce((s, e) => s + e.amount, 0);
-            availCard = { title: "المتبقي من الميزانية", count: balance >= 0 ? 1 : 0, countLabel: balance >= 0 ? "فائض" : "عجز", value: balance, color: balance >= 0 ? "emerald" : "orange", icon: "💰" };
-            shortCard = { title: "مصاريف الدورة الحالية", count: currentExps.length, countLabel: "مصروف", value: totalExpVal, color: "orange", icon: "💸" };
           } else {
             return null;
           }
@@ -5462,37 +5395,74 @@ setEditTrip(null);
           );
         })()}
 
-        {/* ═══════════════ OVERVIEW TAB: SMART FINANCIAL COMMAND CENTER ═══════════════ */}
+        {/* ═══════════════ OVERVIEW TAB: CLEAN & SMART COMMAND CENTER ═══════════════ */}
         {activeTab === "overview" && (
-          <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+          <div className="flex flex-col gap-4 animate-in fade-in duration-300">
 
-            {/* 🔮 التنبؤ الذكي والتحذيرات المهمة */}
-            {homeInsights && (
-              <SmartForecastPanel className="order-2" data={homeInsights} onShuffle={() => setInsightShuffle((n) => n + 1)} />
-            )}
-
-            {/* Financial Cycle & Health Hero Section */}
-            <div className="order-1 relative bg-gradient-to-br from-white via-indigo-50/40 to-purple-50/50 dark:from-[#120324] dark:via-[#240b4a] dark:to-[#0a2540] rounded-[2.2rem] p-5 sm:p-6 shadow-xl dark:shadow-2xl border border-slate-200/80 dark:border-white/10 overflow-hidden">
-              <div className="absolute top-0 right-0 w-80 h-80 bg-purple-500/10 dark:bg-purple-500/15 rounded-full blur-[100px] pointer-events-none" />
-              <div className="absolute bottom-0 left-0 w-80 h-80 bg-cyan-500/10 dark:bg-cyan-500/15 rounded-full blur-[100px] pointer-events-none" />
-              {/* Cycle Selector Bar */}
-              <div className="relative z-10 mb-3.5 bg-white/90 dark:bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-purple-100 dark:border-white/20 shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-start">
-                  <div className="flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-purple-600 dark:text-purple-300" />
-                    <h3 className="font-black text-slate-800 dark:text-white text-xs sm:text-sm">الدورة المالية:</h3>
+            {/* 1. البطاقة الموحدة: الرصيد الصافي + الدورة المالية + المؤشرات الأربعة */}
+            <div className="bg-white dark:bg-zinc-900 rounded-[1.8rem] p-4 sm:p-5 shadow-sm border border-slate-200/80 dark:border-zinc-800 space-y-4">
+              {/* الرصيد الصافي + حالة الميزانية */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100 dark:border-zinc-800">
+                <div>
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span className="text-xs font-black text-slate-500 dark:text-slate-400">الرصيد الصافي للدورة</span>
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                      smartFinancialIntelligence.healthScore >= 80
+                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : smartFinancialIntelligence.healthScore >= 50
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                    }`}>
+                      نبض {smartFinancialIntelligence.healthScore}/100
+                    </span>
                   </div>
+                  <div className={`text-3xl sm:text-4xl font-black tracking-tight tabular-nums ${balance < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                    {dataLoading ? "..." : <>{fmt(balance)} <span className="text-base font-bold text-slate-400">د.ع</span></>}
+                  </div>
+                  {!dataLoading && cycleStartStr > rolloverAnchorStr && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                      <span className={`px-2 py-0.5 rounded-lg ${carryoverBalance < 0 ? "bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300" : "bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300"}`}>
+                        مرحّل: {carryoverBalance >= 0 ? "+" : ""}{fmt(carryoverBalance)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300">
+                        دخل: {fmt(totalIncome)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300">
+                        مصروف: {fmt(totalExpensesAmt)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {!dataLoading && (
+                  <div className={`flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-black border shrink-0 ${
+                    balance < 0
+                      ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300"
+                      : balance >= unpaidObligations
+                      ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300"
+                      : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/50 text-amber-800 dark:text-amber-300"
+                  }`}>
+                    {balance >= unpaidObligations && balance >= 0 ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                    <span>{balance < 0 ? "تجاوزت الميزانية" : balance >= unpaidObligations ? "يغطي كل الالتزامات" : "الرصيد أقل من الالتزامات"}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* شريط الدورة المالية */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800/60 rounded-2xl p-2.5 border border-slate-100 dark:border-zinc-800">
+                <div className="flex items-center gap-2 flex-1">
+                  <Calendar className="w-4 h-4 text-indigo-500 shrink-0" />
                   <select
                     value={selectedCycleId}
                     onChange={(e) => setSelectedCycleId(e.target.value)}
-                    className="bg-slate-50 dark:bg-black/40 border border-slate-200 dark:border-white/20 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-purple-500 py-1.5 px-3 outline-none"
+                    className="flex-1 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white py-1.5 px-2.5 outline-none"
                   >
                     {cycles.map(c => (
                       <option key={c.id} value={c.id} className="text-black">{c.label}</option>
                     ))}
                   </select>
                 </div>
-                
+
                 <button
                   type="button"
                   onClick={async () => {
@@ -5517,124 +5487,89 @@ setEditTrip(null);
                     setTimeout(() => setSelectedCycleId(todayStr), 60);
                     toast.success("تم إنهاء الدورة بنجاح وبدء دورة جديدة ✅");
                   }}
-                  className="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white rounded-xl px-3.5 py-1.5 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 shadow-sm cursor-pointer"
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl px-3 py-1.5 text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shrink-0"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>إنهاء الدورة يدوياً</span>
                 </button>
               </div>
 
-              {/* Helper Alert if user is on new cycle */}
-              {(expenses.length > 0 || incomes.length > 0) && totalExpensesAmt === 0 && totalIncome === 0 && selectedCycleId === cycles[0]?.id && (
-                <div className="relative z-10 bg-indigo-50 dark:bg-indigo-500/20 backdrop-blur-md border border-indigo-200 dark:border-indigo-400/50 rounded-2xl p-4 text-center mb-3.5 shadow-sm dark:shadow-lg">
-                  <div className="flex justify-center items-center gap-2 mb-1">
-                    <span className="text-indigo-950 dark:text-indigo-100 font-black text-sm">مرحباً! لقد بدأت دورة مالية جديدة فارغة 🗓️</span>
-                  </div>
-                  <p className="text-indigo-800/80 dark:text-indigo-200/80 font-bold text-xs mt-1">
-                    أنت الآن في دورة شهرية جديدة. لرؤية مصاريفك وإدخالاتك السابقة، قم بتغيير الدورة المالية من القائمة المنسدلة في الأعلى (اختر الدورة السابقة).
-                  </p>
-                </div>
-              )}
-
-              {/* 4 KPI Top Cards */}
-              <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 mb-4">
-                <div className="bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 backdrop-blur-md rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border border-slate-200/80 dark:border-white/10 transition-colors flex flex-col justify-between shadow-sm">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-emerald-700 dark:text-emerald-200 text-xs font-bold">الدخل الكلي</span>
-                    <div className="p-1.5 bg-emerald-100 dark:bg-emerald-500/20 rounded-lg"><TrendingUp className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /></div>
-                  </div>
-                  <div className="text-base sm:text-xl font-black text-slate-900 dark:text-white">{dataLoading ? <span className="opacity-40 animate-pulse text-sm">...</span> : fmt(totalIncome)} <span className="text-[10px] text-slate-500 dark:text-gray-400">د.ع</span></div>
-                </div>
-
-                <div className="bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 backdrop-blur-md rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border border-slate-200/80 dark:border-white/10 transition-colors flex flex-col justify-between shadow-sm">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-rose-700 dark:text-rose-200 text-xs font-bold">المصاريف الكلية</span>
-                    <div className="p-1.5 bg-rose-100 dark:bg-rose-500/20 rounded-lg"><TrendingDown className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" /></div>
-                  </div>
-                  <div className="text-base sm:text-xl font-black text-slate-900 dark:text-white">{dataLoading ? <span className="opacity-40 animate-pulse text-sm">...</span> : fmt(totalExpensesAmt)} <span className="text-[10px] text-slate-500 dark:text-gray-400">د.ع</span></div>
-                </div>
-
-                <div className="bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 backdrop-blur-md rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border border-slate-200/80 dark:border-white/10 transition-colors flex flex-col justify-between shadow-sm">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-indigo-700 dark:text-indigo-200 text-xs font-bold">الأقساط الشهرية</span>
-                    <div className="p-1.5 bg-indigo-100 dark:bg-indigo-500/20 rounded-lg"><CreditCard className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" /></div>
-                  </div>
-                  <div className="text-base sm:text-xl font-black text-slate-900 dark:text-white">{dataLoading ? <span className="opacity-40 animate-pulse text-sm">...</span> : fmt(totalInstallmentMonthly)} <span className="text-[10px] text-slate-500 dark:text-gray-400">د.ع</span></div>
-                </div>
-
-                <div className="bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 backdrop-blur-md rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border border-slate-200/80 dark:border-white/10 transition-colors flex flex-col justify-between shadow-sm">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-amber-700 dark:text-amber-200 text-xs font-bold">الفواتير الثابتة</span>
-                    <div className="p-1.5 bg-amber-100 dark:bg-amber-500/20 rounded-lg"><Receipt className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /></div>
-                  </div>
-                  <div className="text-base sm:text-xl font-black text-slate-900 dark:text-white">{dataLoading ? <span className="opacity-40 animate-pulse text-sm">...</span> : fmt(totalBillsAmt)} <span className="text-[10px] text-slate-500 dark:text-gray-400">د.ع</span></div>
-                </div>
-              </div>
-            </div>
-            {/* TOTAL REMAINING DEBTS: installments/loans + cash debts */}
-            <div className="order-4 bg-white dark:bg-zinc-900 rounded-[2rem] p-5 border border-slate-200/80 dark:border-white/10 shadow-lg space-y-3">
-              <h3 className="text-slate-900 dark:text-white font-black flex items-center gap-2 text-sm md:text-base border-b border-slate-100 dark:border-white/10 pb-3">
-                <Banknote className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-                المتبقي من الديون والالتزامات
-              </h3>
-              <button type="button" onClick={() => setActiveTab("installments")} className="w-full flex justify-between items-center bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition p-3.5 rounded-2xl border border-slate-200/60 dark:border-white/5 active:scale-[0.99]">
-                <span className="text-slate-600 dark:text-gray-300 text-xs font-bold flex items-center gap-2">
-                  <div className="p-1.5 bg-indigo-100 dark:bg-indigo-500/10 rounded-lg"><CreditCard className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /></div>
-                  متبقي الأقساط والسلف
-                </span>
-                <span className="text-slate-900 dark:text-white font-black text-sm">{fmt(smartFinancialIntelligence.totalRemainingInstallments)} <span className="text-[10px] text-slate-400">د.ع</span></span>
-              </button>
-              <button type="button" onClick={() => setActiveTab("debts")} className="w-full flex justify-between items-center bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 transition p-3.5 rounded-2xl border border-slate-200/60 dark:border-white/5 active:scale-[0.99]">
-                <span className="text-slate-600 dark:text-gray-300 text-xs font-bold flex items-center gap-2">
-                  <div className="p-1.5 bg-rose-100 dark:bg-rose-500/10 rounded-lg"><Banknote className="w-4 h-4 text-rose-600 dark:text-rose-400" /></div>
-                  متبقي الديون عليك
-                </span>
-                <span className="text-slate-900 dark:text-white font-black text-sm">{fmt(smartFinancialIntelligence.totalRemainingDebtsOnMe)} <span className="text-[10px] text-slate-400">د.ع</span></span>
-              </button>
-              <div className="flex justify-between items-center bg-rose-50 dark:bg-rose-500/10 rounded-2xl px-4 py-3.5 border border-rose-200/70 dark:border-rose-500/20">
-                <span className="text-rose-800 dark:text-rose-200 font-black text-sm flex items-center gap-2">
-                  <Target className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-                  المطلوب الكلي:
-                </span>
-                <span className="text-xl font-black text-rose-600 dark:text-white">
-                  {fmt(smartFinancialIntelligence.totalRemainingInstallments + smartFinancialIntelligence.totalRemainingDebtsOnMe)} <span className="text-xs text-rose-500 dark:text-rose-300">د.ع</span>
-                </span>
+              {/* 4 مؤشرات ذكية قابلة للضغط */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button type="button" onClick={() => setActiveTab("income")} className="text-right bg-emerald-50/70 dark:bg-emerald-950/25 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-2xl p-3 border border-emerald-100 dark:border-emerald-900/40 transition active:scale-[0.98]">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">الدخل</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white tabular-nums">{dataLoading ? "..." : fmt(totalIncome)}</span>
+                </button>
+                <button type="button" onClick={() => setActiveTab("expenses")} className="text-right bg-rose-50/70 dark:bg-rose-950/25 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-2xl p-3 border border-rose-100 dark:border-rose-900/40 transition active:scale-[0.98]">
+                  <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 block">المصاريف</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white tabular-nums">{dataLoading ? "..." : fmt(totalExpensesAmt)}</span>
+                </button>
+                <button type="button" onClick={() => setActiveTab("installments")} className="text-right bg-indigo-50/70 dark:bg-indigo-950/25 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-2xl p-3 border border-indigo-100 dark:border-indigo-900/40 transition active:scale-[0.98]">
+                  <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 block">الأقساط</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white tabular-nums">{dataLoading ? "..." : fmt(totalInstallmentMonthly)}</span>
+                </button>
+                <button type="button" onClick={() => setActiveTab("bills")} className="text-right bg-amber-50/70 dark:bg-amber-950/25 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-2xl p-3 border border-amber-100 dark:border-amber-900/40 transition active:scale-[0.98]">
+                  <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 block">الفواتير</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white tabular-nums">{dataLoading ? "..." : fmt(totalBillsAmt)}</span>
+                </button>
               </div>
             </div>
 
-            {/* Family Competition Overview */}
-            <div className="order-5">
-              <FamilyCompetitionOverview onClick={() => setActiveTab("familyNeeds")} />
-            </div>
-
-            {/* Urgent Alerts Banner */}
+            {/* 2. تنبيهات عاجلة (تظهر فقط عند وجود التزامات معلقة) */}
             {(unpaidBillsCount > 0 || delayedInstallmentsCount > 0 || totalShortages > 0) && (
-              <div className="order-2 bg-gradient-to-br from-rose-500 to-orange-500 rounded-3xl p-5 shadow-[0_8px_30px_rgb(244,63,94,0.3)] space-y-3 relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-2xl pointer-events-none -mr-10 -mt-10" />
-                <div className="flex items-center gap-2 mb-2 relative z-10">
-                  <AlertCircle className="w-6 h-6 text-white animate-pulse" />
-                  <span className="text-white font-black text-lg drop-shadow-md">تنبيهات عاجلة</span>
+              <div className="bg-gradient-to-br from-rose-500 to-orange-500 rounded-3xl p-4 shadow-md space-y-2">
+                <div className="flex items-center gap-2 text-white font-black text-sm">
+                  <AlertCircle className="w-4.5 h-4.5" />
+                  <span>تنبيهات تحتاج انتباهك</span>
                 </div>
                 {unpaidBillsCount > 0 && (
-                  <button onClick={() => setActiveTab("bills")} className="relative z-10 w-full flex items-center justify-between bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 rounded-xl px-4 py-3 text-white text-sm font-bold transition shadow-sm">
+                  <button onClick={() => setActiveTab("bills")} className="w-full flex items-center justify-between bg-white/20 hover:bg-white/30 rounded-xl px-3.5 py-2.5 text-white text-xs font-bold transition">
                     <span className="flex items-center gap-2"><Receipt className="w-4 h-4"/> {unpaidBillsCount} فاتورة غير مدفوعة ({fmt(unpaidBillsAmt)} د.ع)</span>
-                    <ChevronRight className="w-5 h-5" />
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 )}
                 {delayedInstallmentsCount > 0 && (
-                  <button onClick={() => setActiveTab("installments")} className="relative z-10 w-full flex items-center justify-between bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 rounded-xl px-4 py-3 text-white text-sm font-bold transition shadow-sm">
+                  <button onClick={() => setActiveTab("installments")} className="w-full flex items-center justify-between bg-white/20 hover:bg-white/30 rounded-xl px-3.5 py-2.5 text-white text-xs font-bold transition">
                     <span className="flex items-center gap-2"><CreditCard className="w-4 h-4"/> {delayedInstallmentsCount} أقساط مطلوبة الدفع</span>
-                    <ChevronRight className="w-5 h-5" />
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 )}
                 {totalShortages > 0 && (
-                  <button onClick={() => setActiveTab("needs")} className="relative z-10 w-full flex items-center justify-between bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 rounded-xl px-4 py-3 text-white text-sm font-bold transition shadow-sm">
-                    <span className="flex items-center gap-2"><ShoppingCart className="w-4 h-4"/> {totalShortages} نواقص واحتياجات معلقة</span>
-                    <ChevronRight className="w-5 h-5" />
+                  <button onClick={() => setActiveTab("needs")} className="w-full flex items-center justify-between bg-white/20 hover:bg-white/30 rounded-xl px-3.5 py-2.5 text-white text-xs font-bold transition">
+                    <span className="flex items-center gap-2"><ShoppingCart className="w-4 h-4"/> {totalShortages} نواقص معلقة</span>
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 )}
               </div>
             )}
+
+            {/* 3. التنبؤ الذكي */}
+            {homeInsights && (
+              <SmartForecastPanel data={homeInsights} onShuffle={() => setInsightShuffle((n) => n + 1)} />
+            )}
+
+            {/* 4. ملخص المتبقي من الديون والأقساط */}
+            <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-slate-900 dark:text-white font-black flex items-center gap-1.5 text-xs sm:text-sm">
+                  <Banknote className="w-4 h-4 text-rose-500" />
+                  المتبقي من الديون والأقساط
+                </h3>
+                <span className="text-sm font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                  {fmt(smartFinancialIntelligence.totalRemainingInstallments + smartFinancialIntelligence.totalRemainingDebtsOnMe)} د.ع
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setActiveTab("installments")} className="flex flex-col items-start bg-slate-50 dark:bg-zinc-800/70 hover:bg-slate-100 dark:hover:bg-zinc-800 transition p-3 rounded-2xl">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">متبقي الأقساط</span>
+                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{fmt(smartFinancialIntelligence.totalRemainingInstallments)} د.ع</span>
+                </button>
+                <button type="button" onClick={() => setActiveTab("debts")} className="flex flex-col items-start bg-slate-50 dark:bg-zinc-800/70 hover:bg-slate-100 dark:hover:bg-zinc-800 transition p-3 rounded-2xl">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">متبقي الديون عليك</span>
+                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{fmt(smartFinancialIntelligence.totalRemainingDebtsOnMe)} د.ع</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -7241,30 +7176,49 @@ setEditTrip(null);
                       </div>
                       
                       {isBillHistory && paidDates.length > 0 && (
-                        <div className={`rounded-2xl p-3 border ${c.border} bg-white dark:bg-zinc-900 shadow-sm max-h-40 overflow-y-auto`}>
-                          <p className="text-[10px] text-gray-500 font-bold mb-2">سجل الدفعات ({paidDates.length})</p>
-                          {[...paidDates].reverse().map((pay, pi) => (
-                            <div key={pi} className="flex justify-between items-center gap-1 text-[11px] bg-gray-50 dark:bg-zinc-800 rounded-xl px-3 py-1.5 mb-1 last:mb-0">
-                              <span className="text-gray-800 dark:text-gray-200 font-bold">{fmt(pay.amount)} د.ع</span>
-                              <div className="flex items-center gap-1.5">
-                                {pay.receiptUrl && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPreviewImageUrl({
-                                        url: pay.receiptUrl!,
-                                        title: `فاتورة ${bill.name}${pay.months && pay.months > 1 ? ` (${monthsLabel(pay.months)})` : ""}`,
-                                      })
-                                    }
-                                    className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
-                                  >
-                                    🖼️ الفاتورة
-                                  </button>
-                                )}
-                                <span className="text-gray-500">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
+                        <div className={`rounded-2xl p-3 border ${c.border} bg-white dark:bg-zinc-900 shadow-sm max-h-48 overflow-y-auto space-y-1.5`}>
+                          <p className="text-[10px] text-gray-500 font-bold mb-1">سجل الدفعات ({paidDates.length})</p>
+                          {[...paidDates].map((pay, origIdx) => ({ pay, origIdx })).reverse().map(({ pay, origIdx }) => {
+                            const isOff = Boolean(pay.offBudget || !pay.expenseId);
+                            return (
+                              <div key={origIdx} className="text-[11px] bg-gray-50 dark:bg-zinc-800 rounded-xl px-2.5 py-1.5 space-y-1">
+                                <div className="flex justify-between items-center gap-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-gray-800 dark:text-gray-200 font-bold">{fmt(pay.amount)} د.ع</span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${isOff ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" : "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"}`}>
+                                      {isOff ? "سابق / خارج الميزانية" : "بالميزانية"}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-gray-500 shrink-0">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
+                                </div>
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {pay.receiptUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewImageUrl({
+                                          url: pay.receiptUrl!,
+                                          title: `فاتورة ${bill.name}${pay.months && pay.months > 1 ? ` (${monthsLabel(pay.months)})` : ""}`,
+                                        })
+                                      }
+                                      className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
+                                    >
+                                      🖼️ الفاتورة
+                                    </button>
+                                  )}
+                                  {!isOff && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDetachBillPaymentFromBudget(bill, origIdx)}
+                                      className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300"
+                                    >
+                                      تحويل لدفع سابق
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                       {isBillHistory && paidDates.length === 0 && (
@@ -9240,13 +9194,34 @@ setEditTrip(null);
                 )}
               </div>
 
+              <label className={`flex items-start gap-2.5 p-3 rounded-2xl border cursor-pointer transition ${
+                payBillData.offBudget
+                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700"
+                  : "bg-gray-50 dark:bg-zinc-800/60 border-gray-200 dark:border-zinc-700"
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(payBillData.offBudget)}
+                  onChange={(e) => setPayBillData({ ...payBillData, offBudget: e.target.checked })}
+                  className="mt-0.5 w-4 h-4 rounded accent-amber-600 shrink-0"
+                />
+                <div>
+                  <div className="text-xs font-black text-gray-900 dark:text-white">
+                    دفع سابق / خارج ميزانية الدورة (لا يؤثر على الرصيد)
+                  </div>
+                  <div className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mt-0.5">
+                    يُوثّق تسديد الفاتورة والمرفق بدون خصم المبلغ من الرصيد الصافي للدورة الحالية.
+                  </div>
+                </div>
+              </label>
+
               <button
                 type="submit"
                 disabled={isPayingBill}
                 className="w-full bg-gradient-to-l from-emerald-500 to-emerald-600 disabled:opacity-60 text-white font-black py-3.5 rounded-xl shadow-lg mt-1 active:scale-[0.98] transition flex items-center justify-center gap-2"
               >
                 {isPayingBill && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isPayingBill ? "جاري الحفظ ورفع الفاتورة..." : "تأكيد الدفع"}</span>
+                <span>{isPayingBill ? "جاري الحفظ ورفع الفاتورة..." : payBillData.offBudget ? "توثيق كدفع سابق ✅" : "تأكيد الدفع"}</span>
               </button>
             </form>
           </div>

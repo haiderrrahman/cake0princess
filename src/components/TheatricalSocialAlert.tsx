@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useRef, useMemo } from "react";
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot, doc, updateDoc } from "firebase/firestore";
-import { 
-  Sparkles, X, ArrowLeft, Eye, Clock, Phone, MapPin, 
-  CheckCircle2, MessageSquare, AlertTriangle, ExternalLink,
-  ShoppingBag, Coins
+import { collection, query, where, onSnapshot, doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import {
+  Sparkles, X, ArrowLeft, Eye, Clock, Phone, MapPin,
+  CheckCircle2, AlertTriangle, ExternalLink,
+  ShoppingBag, Coins, Volume2, VolumeX, BellRing,
+  ChevronRight, ChevronLeft, AlarmClock, Flame
 } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
+import { subscribeSocialOrders, orderImage, toMillis } from "@/lib/socialOrders";
 
 // ══════════════════════════════════════════════════════════════
 // THEATRICAL WEB AUDIO SYNTHESIZER (ZERO-DEPENDENCY NATIVE AUDIO)
@@ -20,182 +22,366 @@ class TheatricalSoundManager {
   private getContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
     if (!this.audioCtx) {
-      const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioContextClass) {
         this.audioCtx = new AudioContextClass();
       }
     }
     if (this.audioCtx && this.audioCtx.state === "suspended") {
-      this.audioCtx.resume();
+      this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
   }
 
-  /**
-   * نغمة مسرحية فاخرة (Theatrical Cinematic Chime)
-   * نغمة ثلاثية متصاعدة وفخمة (E5 -> A5 -> C#6)
-   */
-  playTheatricalChime() {
+  /** نغمة مسرحية مخصصة حسب مستوى الأهمية */
+  playStageChime(tier: "overdue" | "critical" | "today" | "new_order") {
     try {
       const ctx = this.getContext();
       if (!ctx) return;
-
       const now = ctx.currentTime;
-      const notes = [659.25, 880.00, 1108.73];
+
+      const melodies: Record<typeof tier, { notes: number[]; type: OscillatorType; step: number }> = {
+        overdue:   { notes: [587.33, 440.0, 587.33, 880.0], type: "triangle", step: 0.11 },
+        critical:  { notes: [659.25, 880.0, 1046.5],        type: "triangle", step: 0.11 },
+        today:     { notes: [659.25, 880.0, 1108.73],       type: "sine",     step: 0.12 },
+        new_order: { notes: [523.25, 659.25, 783.99, 1046.5], type: "sine",   step: 0.1  },
+      };
+
+      const { notes, type, step } = melodies[tier];
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + idx * step);
 
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now + idx * 0.12);
-
-        gain.gain.setValueAtTime(0, now + idx * 0.12);
-        gain.gain.linearRampToValueAtTime(0.2, now + idx * 0.12 + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.95);
+        gain.gain.setValueAtTime(0, now + idx * step);
+        gain.gain.linearRampToValueAtTime(0.18, now + idx * step + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * step + 0.85);
 
         osc.connect(gain);
         gain.connect(ctx.destination);
-
-        osc.start(now + idx * 0.12);
-        osc.stop(now + idx * 0.12 + 1.0);
+        osc.start(now + idx * step);
+        osc.stop(now + idx * step + 0.9);
       });
-    } catch (e) {
-      console.warn("Audio not available:", e);
+    } catch {
+      // ignore autoplay blocks
     }
   }
 
-  /**
-   * نغمة الإنجاز والتسليم الفوري
-   */
   playSuccessChime() {
     try {
       const ctx = this.getContext();
       if (!ctx) return;
-
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(523.25, now); // C5
-      osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.16); // G5
-
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now);
-      osc.stop(now + 0.55);
-    } catch (e) {
-      console.warn("Audio error:", e);
-    }
+      [523.25, 659.25, 783.99].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + i * 0.08);
+        gain.gain.setValueAtTime(0.16, now + i * 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.08 + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.08);
+        osc.stop(now + i * 0.08 + 0.5);
+      });
+    } catch {}
   }
 }
 
 const theatricalAudio = new TheatricalSoundManager();
 
-export interface SocialOrderAlertItem {
+export type AlertUrgency = "overdue" | "critical" | "today" | "new_order";
+
+export interface SmartOrderAlertItem {
   id: string;
+  source: "external" | "app";
   customerName: string;
   customerPhone?: string;
   cakeName: string;
-  price: number | string;
-  paidAmount?: number | string;
+  price: number;
+  paidAmount: number;
   platform?: string;
   deliveryDate?: string;
   address?: string;
   notes?: string;
   image?: string;
   status: string;
-  isDebtSettled?: boolean;
+  urgency: AlertUrgency;
+  urgencyRank: number;
+  dueMs: number;
+}
+
+const SNOOZE_KEY = "cake_theatrical_snoozed_v2";
+const MUTE_KEY = "cake_theatrical_muted_v2";
+
+function loadSnoozed(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(SNOOZE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const now = Date.now();
+    const cleaned: Record<string, number> = {};
+    Object.entries(parsed).forEach(([k, until]) => {
+      if (until > now) cleaned[k] = until;
+    });
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function saveSnoozed(map: Record<string, number>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(SNOOZE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function formatArabicCountdown(dueMs: number, nowMs: number): string {
+  const diffMin = Math.round((dueMs - nowMs) / 60000);
+  if (diffMin < 0) {
+    const late = Math.abs(diffMin);
+    if (late < 60) return `متأخر منذ ${late} دقيقة`;
+    const hrs = Math.floor(late / 60);
+    const rem = late % 60;
+    if (hrs < 24) return rem > 0 ? `متأخر منذ ${hrs} ساعة و ${rem} دقيقة` : `متأخر منذ ${hrs} ساعة`;
+    const days = Math.floor(hrs / 24);
+    return `متأخر منذ ${days === 1 ? "يوم واحد" : `${days} أيام`}`;
+  }
+  if (diffMin === 0) return "الآن تماماً!";
+  if (diffMin < 60) return `باقي ${diffMin} دقيقة`;
+  const hrs = Math.floor(diffMin / 60);
+  const rem = diffMin % 60;
+  return rem > 0 ? `باقي ${hrs} ساعة و ${rem} دقيقة` : `باقي ${hrs} ساعة`;
 }
 
 export default function TheatricalSocialAlert() {
   const router = useRouter();
   const pathname = usePathname();
-  const [activeAlertOrder, setActiveAlertOrder] = useState<SocialOrderAlertItem | null>(null);
-  const [dismissedOrderIds, setDismissedOrderIds] = useState<string[]>([]);
+  const [socialRaw, setSocialRaw] = useState<any[]>([]);
+  const [appRaw, setAppRaw] = useState<any[]>([]);
+  const [newOrderIds, setNewOrderIds] = useState<Set<string>>(new Set());
+  const [snoozedMap, setSnoozedMap] = useState<Record<string, number>>(() => loadSnoozed());
+  const [dismissedSession, setDismissedSession] = useState<Set<string>>(new Set());
+  const [muted, setMuted] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return localStorage.getItem(MUTE_KEY) === "1";
+  });
+  const [currentIndex, setCurrentIndex] = useState(0);
   const [isDelivering, setIsDelivering] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // استرجاع المعرفات المؤجلة في هذه الجلسة
+  const initialSocialLoadedRef = useRef(false);
+  const knownSocialIdsRef = useRef<Set<string>>(new Set());
+  const initialAppLoadedRef = useRef(false);
+  const knownAppIdsRef = useRef<Set<string>>(new Set());
+  const lastChimedKeyRef = useRef<string>("");
+
+  // تحديث العداد كل 30 ثانية
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const stored = sessionStorage.getItem("cake_theatrical_dismissed_social");
-      if (stored) {
-        try {
-          setDismissedOrderIds(JSON.parse(stored));
-        } catch {}
-      }
-    }
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
   }, []);
 
-  // الاستماع المباشر والحي للطلبات من Firestore
+  // الاستماع الحي لطلبات السوشيال (external_orders) + طلبات التطبيق (orders)
   useEffect(() => {
     if (pathname?.includes("home-finance")) return;
-    // فقط الطلبات المفتوحة (مو كل أرشيف الطلبات)، وبعد ثانيتين حتى ما يزاحم تحميل الصفحة
-    const q = query(collection(db, "orders"), where("status", "not-in", ["delivered", "completed", "cancelled", "rejected"]));
-    let unsubscribe: () => void = () => {};
-    const startTimer = setTimeout(() => { unsubscribe = onSnapshot(q, (snapshot) => {
-      const allOrders = snapshot.docs.map(d => ({ id: d.id, ...d.data() })) as SocialOrderAlertItem[];
 
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    let unsubSocial: () => void = () => {};
+    let unsubApp: () => void = () => {};
 
-      // البحث عن أول طلب سوشيال يستحق التسليم اليوم أو متأخر وغير مسلّم بعد
-      const urgentOrder = allOrders.find(o => {
-        // تخطي المؤجل في هذه الجلسة
-        if (dismissedOrderIds.includes(o.id)) return false;
-
-        // استبعاد الحالات المكتملة أو الملغية
-        if (["delivered", "completed", "cancelled", "rejected"].includes(o.status)) return false;
-
-        // فحص تاريخ التسليم
-        if (!o.deliveryDate) return false;
-        const dStr = o.deliveryDate.split("T")[0];
-
-        // يستحق التسليم اليوم أو تاريخه سابق ولم يُسلّم
-        return dStr <= todayStr;
+    const startTimer = setTimeout(() => {
+      // 1. طلبات السوشيال عبر المخزن المشترك
+      unsubSocial = subscribeSocialOrders((st) => {
+        if (st.loading) return;
+        const orders = st.orders || [];
+        if (!initialSocialLoadedRef.current) {
+          orders.forEach((o) => knownSocialIdsRef.current.add(o.id));
+          initialSocialLoadedRef.current = true;
+        } else if (!st.fromCache) {
+          const fresh: string[] = [];
+          orders.forEach((o) => {
+            if (!knownSocialIdsRef.current.has(o.id)) {
+              knownSocialIdsRef.current.add(o.id);
+              const finished = ["delivered", "completed", "cancelled", "rejected"].includes(o.status);
+              if (!finished) fresh.push(`external:${o.id}`);
+            }
+          });
+          if (fresh.length > 0) {
+            setNewOrderIds((prev) => {
+              const next = new Set(prev);
+              fresh.forEach((k) => next.add(k));
+              return next;
+            });
+          }
+        }
+        setSocialRaw(orders);
       });
 
-      if (urgentOrder) {
-        // تشغيل الإشعار المسرحي الفاخر
-        setActiveAlertOrder(urgentOrder);
-        theatricalAudio.playTheatricalChime();
-      } else {
-        // إذا تم تسليم الطلب أو انتهى، إغلاق الإشعار آلياً
-        setActiveAlertOrder(null);
+      // 2. طلبات التطبيق المفتوحة
+      const qApp = query(
+        collection(db, "orders"),
+        where("status", "not-in", ["delivered", "completed", "cancelled", "rejected"])
+      );
+      unsubApp = onSnapshot(
+        qApp,
+        (snap) => {
+          const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          if (!initialAppLoadedRef.current) {
+            docs.forEach((o) => knownAppIdsRef.current.add(o.id));
+            initialAppLoadedRef.current = true;
+          } else {
+            const fresh: string[] = [];
+            docs.forEach((o) => {
+              if (!knownAppIdsRef.current.has(o.id)) {
+                knownAppIdsRef.current.add(o.id);
+                fresh.push(`app:${o.id}`);
+              }
+            });
+            if (fresh.length > 0) {
+              setNewOrderIds((prev) => {
+                const next = new Set(prev);
+                fresh.forEach((k) => next.add(k));
+                return next;
+              });
+            }
+          }
+          setAppRaw(docs);
+        },
+        (err) => console.error("Theatrical app orders snapshot error:", err)
+      );
+    }, 1800);
+
+    return () => {
+      clearTimeout(startTimer);
+      unsubSocial();
+      unsubApp();
+    };
+  }, [pathname]);
+
+  // بناء قائمة التنبيهات الذكية المرتبة حسب الأولوية
+  const alertQueue = useMemo<SmartOrderAlertItem[]>(() => {
+    const startOfToday = new Date(nowMs);
+    startOfToday.setHours(0, 0, 0, 0);
+    const endOfTodayMs = startOfToday.getTime() + 86400000;
+    const list: SmartOrderAlertItem[] = [];
+
+    const classify = (o: any, source: "external" | "app") => {
+      const key = `${source}:${o.id}`;
+      if (dismissedSession.has(key)) return;
+      if (snoozedMap[key] && snoozedMap[key] > nowMs) return;
+      if (["delivered", "completed", "cancelled", "rejected"].includes(o.status)) return;
+
+      const isBrandNew = newOrderIds.has(key);
+      const dueMs = toMillis(o.deliveryDate);
+      let urgency: AlertUrgency | null = null;
+      let urgencyRank = 9;
+
+      if (dueMs > 0) {
+        const diffHours = (dueMs - nowMs) / 3600000;
+        if (dueMs < nowMs) {
+          urgency = "overdue";
+          urgencyRank = 0;
+        } else if (diffHours <= 3) {
+          urgency = "critical";
+          urgencyRank = 1;
+        } else if (dueMs < endOfTodayMs) {
+          urgency = "today";
+          urgencyRank = 2;
+        }
       }
-    }, (err) => {
-      console.error("Theatrical alert snapshot error:", err);
-    }); }, 2000);
 
-    return () => { clearTimeout(startTimer); unsubscribe(); };
-  }, [dismissedOrderIds]);
+      if (!urgency && isBrandNew) {
+        urgency = "new_order";
+        urgencyRank = 0.5;
+      }
 
-  const handleDismiss = () => {
-    if (!activeAlertOrder) return;
-    const newDismissed = [...dismissedOrderIds, activeAlertOrder.id];
-    setDismissedOrderIds(newDismissed);
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem("cake_theatrical_dismissed_social", JSON.stringify(newDismissed));
+      if (!urgency) return;
+
+      const firstItemName = Array.isArray(o.items) && o.items[0]?.name ? o.items[0].name : "";
+      const priceNum = Number(o.price ?? o.total ?? 0);
+      const paidNum = Number(o.paidAmount ?? priceNum);
+
+      list.push({
+        id: o.id,
+        source,
+        customerName: o.customerName || o.userName || o.name || "زبون",
+        customerPhone: o.customerPhone || o.phone || "",
+        cakeName: o.cakeName || firstItemName || (source === "app" ? "طلب متجر التطبيق" : "طلب سوشيال"),
+        price: priceNum,
+        paidAmount: paidNum,
+        platform: source === "app" ? "تطبيق كيك الأميرة" : (o.platform || "واتساب"),
+        deliveryDate: o.deliveryDate || "",
+        address: o.address || "",
+        notes: o.notes || "",
+        image: source === "external" ? orderImage(o) : (o.image || o.items?.[0]?.image || ""),
+        status: o.status || "pending",
+        urgency,
+        urgencyRank,
+        dueMs,
+      });
+    };
+
+    socialRaw.forEach((o) => classify(o, "external"));
+    appRaw.forEach((o) => classify(o, "app"));
+
+    return list.sort((a, b) => a.urgencyRank - b.urgencyRank || (a.dueMs || 0) - (b.dueMs || 0));
+  }, [socialRaw, appRaw, dismissedSession, snoozedMap, newOrderIds, nowMs]);
+
+  const safeIndex = alertQueue.length > 0 ? Math.min(currentIndex, alertQueue.length - 1) : 0;
+  const activeAlert = alertQueue[safeIndex] || null;
+
+  // تشغيل النغمة المسرحية عند ظهور إشعار جديد
+  useEffect(() => {
+    if (!activeAlert || muted) return;
+    const key = `${activeAlert.source}:${activeAlert.id}:${activeAlert.urgency}`;
+    if (lastChimedKeyRef.current !== key) {
+      lastChimedKeyRef.current = key;
+      theatricalAudio.playStageChime(activeAlert.urgency);
     }
-    setActiveAlertOrder(null);
+  }, [activeAlert, muted]);
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") localStorage.setItem(MUTE_KEY, next ? "1" : "0");
+      toast.info(next ? "تم كتم صوت الإشعارات المسرحية 🔇" : "تم تفعيل صوت الإشعارات المسرحية 🔊");
+      return next;
+    });
   };
 
-  // زر الإنجاز والتسليم الفوري من داخل الإشعار المسرحي نفسه!
+  const handleDismiss = () => {
+    if (!activeAlert) return;
+    const key = `${activeAlert.source}:${activeAlert.id}`;
+    setDismissedSession((prev) => new Set(prev).add(key));
+  };
+
+  const handleSnooze30 = () => {
+    if (!activeAlert) return;
+    const key = `${activeAlert.source}:${activeAlert.id}`;
+    const next = { ...snoozedMap, [key]: Date.now() + 30 * 60 * 1000 };
+    setSnoozedMap(next);
+    saveSnoozed(next);
+    toast.info(`تم تأجيل تنبيه ${activeAlert.customerName} لمدة 30 دقيقة ⏰`);
+  };
+
   const handleMarkDeliveredInstantly = async () => {
-    if (!activeAlertOrder) return;
+    if (!activeAlert) return;
     setIsDelivering(true);
     try {
-      await updateDoc(doc(db, "orders", activeAlertOrder.id), {
+      const col = activeAlert.source === "external" ? "external_orders" : "orders";
+      await updateDoc(doc(db, col, activeAlert.id), {
         status: "delivered",
         isDebtSettled: true,
-        deliveredAt: new Date().toISOString()
+        paidAmount: activeAlert.price,
+        deliveredAt: serverTimestamp(),
       });
-      theatricalAudio.playSuccessChime();
-      toast.success(`تم تسليم وتوثيق طلب ${activeAlertOrder.customerName} بنجاح! 🎉`);
+      if (!muted) theatricalAudio.playSuccessChime();
+      toast.success(`تم تسليم وتوثيق طلب ${activeAlert.customerName} بنجاح! 🎉`);
       handleDismiss();
     } catch (e) {
       console.error("Failed to mark delivered:", e);
@@ -206,171 +392,282 @@ export default function TheatricalSocialAlert() {
   };
 
   const handleOpenInHub = () => {
+    if (!activeAlert) return;
+    const targetTab = activeAlert.source === "external" ? "external" : "orders";
     handleDismiss();
-    router.push("/admin/hub?tab=external");
+    router.push(`/admin/hub?tab=${targetTab}`);
   };
 
-  if (!activeAlertOrder || pathname?.includes("home-finance")) return null;
+  if (!activeAlert || pathname?.includes("home-finance")) return null;
 
-  const platform = activeAlertOrder.platform || "واتساب";
-  const platformEmoji = platform === "انستغرام" || platform === "إنستجرام" ? "📸" : platform === "واتساب" ? "💬" : "📱";
-  const priceNum = Number(activeAlertOrder.price || 0);
-  const paidNum = Number(activeAlertOrder.paidAmount ?? priceNum);
-  const remaining = Math.max(0, priceNum - paidNum);
+  const stageTheme: Record<
+    AlertUrgency,
+    {
+      border: string;
+      glow: string;
+      badgeBg: string;
+      badgeText: string;
+      iconBg: string;
+      emoji: string;
+      title: string;
+    }
+  > = {
+    overdue: {
+      border: "border-rose-500/80",
+      glow: "shadow-[0_0_70px_rgba(244,63,94,0.45)]",
+      badgeBg: "bg-rose-500/20 border-rose-400/50 text-rose-200",
+      badgeText: "🚨 تنبيه مسرحي حرج: طلب متأخر عن موعد التسليم!",
+      iconBg: "from-rose-600 via-red-500 to-orange-500 shadow-rose-500/40",
+      emoji: "🔥",
+      title: "متأخر عن الموعد",
+    },
+    critical: {
+      border: "border-amber-500/80",
+      glow: "shadow-[0_0_70px_rgba(245,158,11,0.4)]",
+      badgeBg: "bg-amber-500/20 border-amber-400/50 text-amber-200",
+      badgeText: "⚡ إشعار مسرحي عاجل: موعد التسليم خلال ساعات!",
+      iconBg: "from-amber-500 via-orange-500 to-rose-500 shadow-amber-500/40",
+      emoji: "⏰",
+      title: "تسليم قريب جداً",
+    },
+    new_order: {
+      border: "border-fuchsia-500/80",
+      glow: "shadow-[0_0_70px_rgba(217,70,239,0.4)]",
+      badgeBg: "bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-200",
+      badgeText: "✨ إشعار مسرحي مباشر: وصل طلب جديد الآن!",
+      iconBg: "from-fuchsia-600 via-purple-500 to-pink-500 shadow-fuchsia-500/40",
+      emoji: "🎉",
+      title: "طلب جديد",
+    },
+    today: {
+      border: "border-emerald-500/75",
+      glow: "shadow-[0_0_65px_rgba(16,185,129,0.38)]",
+      badgeBg: "bg-emerald-500/20 border-emerald-400/50 text-emerald-200",
+      badgeText: "🎭 إشعار مسرحي ذكي: طلب يستحق التسليم اليوم",
+      iconBg: "from-emerald-600 via-teal-500 to-emerald-400 shadow-emerald-500/35",
+      emoji: "🎂",
+      title: "تسليم اليوم",
+    },
+  };
+
+  const theme = stageTheme[activeAlert.urgency];
+  const platform = activeAlert.platform || "واتساب";
+  const platformEmoji =
+    activeAlert.source === "app"
+      ? "👑"
+      : platform.includes("انست") || platform.includes("إنست")
+      ? "📸"
+      : platform.includes("واتس")
+      ? "💬"
+      : "📱";
+  const remaining = Math.max(0, activeAlert.price - activeAlert.paidAmount);
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-      <div className="relative w-full max-w-xl bg-gradient-to-b from-slate-900 via-slate-900 to-[#070b14] border-2 border-emerald-500/70 rounded-[2.5rem] shadow-[0_0_60px_rgba(16,185,129,0.35)] overflow-hidden p-6 sm:p-8 animate-in zoom-in-95 duration-300 max-h-[94vh] flex flex-col">
-        {/* خلفيات هيدروليكية مشعة */}
-        <div className="absolute top-0 right-0 -mr-20 -mt-20 w-64 h-64 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-64 h-64 bg-pink-500/15 rounded-full blur-3xl pointer-events-none" />
+    <div dir="rtl" className="fixed inset-0 z-[9999] flex items-center justify-center p-3.5 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
+      <div className={`relative w-full max-w-xl bg-gradient-to-b from-slate-900 via-[#101322] to-[#070913] border-2 ${theme.border} rounded-[2.2rem] ${theme.glow} overflow-hidden p-5 sm:p-7 animate-in zoom-in-95 duration-300 max-h-[92vh] flex flex-col`}>
+        {/* إضاءة مسرحية متحركة */}
+        <div className="absolute -top-24 -right-24 w-72 h-72 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none animate-pulse" />
+        <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-fuchsia-500/15 rounded-full blur-3xl pointer-events-none animate-pulse" />
 
-        {/* زر الإغلاق / التأجيل */}
-        <button 
-          onClick={handleDismiss}
-          className="absolute top-6 left-6 p-2 rounded-2xl bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-700 hover:border-rose-500/40 transition-colors z-20 active:scale-95"
-          title="تأجيل الإشعار"
-          aria-label="تأجيل"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        {/* شريط التحكم العلوي: التنقل بين التنبيهات + الصوت + الإغلاق */}
+        <div className="relative z-20 flex items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-white text-[11px] font-black border border-white/15">
+              <BellRing className="w-3.5 h-3.5 text-amber-300" />
+              <span>{alertQueue.length > 1 ? `طلب ${safeIndex + 1} من ${alertQueue.length}` : "تنبيه مباشر"}</span>
+            </span>
+            {alertQueue.length > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCurrentIndex((i) => (i - 1 + alertQueue.length) % alertQueue.length)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition active:scale-95"
+                  aria-label="الطلب السابق"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentIndex((i) => (i + 1) % alertQueue.length)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition active:scale-95"
+                  aria-label="الطلب التالي"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition active:scale-95"
+              title={muted ? "تفعيل الصوت" : "كتم الصوت"}
+              aria-label="التحكم بالصوت"
+            >
+              {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleDismiss}
+              className="p-2 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 text-slate-300 hover:text-rose-400 border border-slate-700 hover:border-rose-500/40 transition active:scale-95"
+              title="إغلاق مؤقت"
+              aria-label="إغلاق"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
         {/* رأس الإشعار المسرحي */}
-        <div className="flex items-center gap-4 mb-4 flex-shrink-0">
-          <div className="relative">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-emerald-500/30">
-              <span className="text-3xl animate-bounce">🎂</span>
+        <div className="relative z-10 flex items-center gap-3.5 mb-4 flex-shrink-0">
+          <div className="relative shrink-0">
+            <div className={`w-16 h-16 rounded-2xl bg-gradient-to-tr ${theme.iconBg} flex items-center justify-center shadow-lg`}>
+              <span className="text-3xl animate-bounce">{theme.emoji}</span>
             </div>
             <div className="absolute -bottom-1 -right-1 p-1 bg-amber-500 rounded-lg text-white shadow-md">
               <Sparkles className="w-3.5 h-3.5" />
             </div>
           </div>
 
-          <div className="flex-1">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border mb-2 bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse">
-              <span>🚨 إشعار مسرحي عاجل: طلب يستحق التسليم اليوم!</span>
+          <div className="flex-1 min-w-0">
+            <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black border mb-1.5 ${theme.badgeBg}`}>
+              <span>{theme.badgeText}</span>
             </div>
-            <h2 className="text-xl sm:text-2xl font-black text-white leading-tight">
-              {activeAlertOrder.cakeName || "طلب كيك سوشيال"}
+            <h2 className="text-lg sm:text-2xl font-black text-white leading-tight truncate">
+              {activeAlert.cakeName}
             </h2>
-            <p className="text-xs text-slate-300 mt-1 flex items-center gap-1.5">
+            <p className="text-xs text-slate-300 mt-1 flex items-center gap-1.5 flex-wrap">
               <span>الزبون:</span>
-              <strong className="text-emerald-400 font-black">{activeAlertOrder.customerName}</strong>
+              <strong className="text-emerald-400 font-black">{activeAlert.customerName}</strong>
               <span className="text-gray-500">•</span>
-              <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md font-bold text-[10px]">
+              <span className="bg-slate-800 text-slate-200 px-2 py-0.5 rounded-md font-bold text-[10px]">
                 {platformEmoji} {platform}
               </span>
             </p>
           </div>
         </div>
 
-        {/* تفاصيل الطلب في بطاقات منسقة */}
-        <div className="overflow-y-auto custom-scrollbar flex-1 mb-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-800/50 p-4 rounded-2xl border border-slate-700/60 text-xs sm:text-sm">
-            {/* وقت التسليم */}
-            <div className="flex items-center gap-2 text-slate-300 col-span-full bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-500/30">
-              <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span className="font-bold text-slate-400">موعد التسليم المقرر:</span>
-              <span className="font-black text-emerald-300">
-                {activeAlertOrder.deliveryDate 
-                  ? new Date(activeAlertOrder.deliveryDate).toLocaleDateString("ar-IQ", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                  : "اليوم"}
+        {/* شريط العد التنازلي الذكي */}
+        {activeAlert.dueMs > 0 && (
+          <div className={`relative z-10 mb-3 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border ${
+            activeAlert.urgency === "overdue"
+              ? "bg-rose-950/60 border-rose-500/40 text-rose-200"
+              : activeAlert.urgency === "critical"
+              ? "bg-amber-950/60 border-amber-500/40 text-amber-200"
+              : "bg-emerald-950/50 border-emerald-500/30 text-emerald-200"
+          }`}>
+            <div className="flex items-center gap-2 text-xs font-black">
+              {activeAlert.urgency === "overdue" ? <Flame className="w-4 h-4 text-rose-400 shrink-0" /> : <Clock className="w-4 h-4 shrink-0" />}
+              <span>{formatArabicCountdown(activeAlert.dueMs, nowMs)}</span>
+            </div>
+            <span className="text-[11px] font-bold opacity-85">
+              {new Date(activeAlert.dueMs).toLocaleTimeString("ar-IQ", { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          </div>
+        )}
+
+        {/* تفاصيل الطلب */}
+        <div className="relative z-10 overflow-y-auto flex-1 mb-4 space-y-2.5">
+          <div className="grid grid-cols-2 gap-2.5 bg-slate-800/45 p-3.5 rounded-2xl border border-slate-700/60 text-xs">
+            <div className="flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
+              <span className="flex items-center gap-1 text-slate-400 font-bold">
+                <Coins className="w-3.5 h-3.5 text-amber-400" /> السعر:
               </span>
+              <span className="font-black text-white">{activeAlert.price.toLocaleString()} د.ع</span>
             </div>
 
-            {/* السعر والواصل */}
-            <div className="flex items-center justify-between p-2.5 bg-slate-900/60 rounded-xl border border-slate-700/40">
-              <div className="flex items-center gap-1.5 text-slate-400 font-bold">
-                <Coins className="w-4 h-4 text-amber-400" />
-                <span>السعر الإجمالي:</span>
-              </div>
-              <span className="font-black text-white">{priceNum.toLocaleString()} د.ع</span>
-            </div>
-
-            <div className="flex items-center justify-between p-2.5 bg-slate-900/60 rounded-xl border border-slate-700/40">
-              <div className="flex items-center gap-1.5 text-slate-400 font-bold">
-                <ShoppingBag className="w-4 h-4 text-teal-400" />
-                <span>المبلغ الواصل:</span>
-              </div>
+            <div className="flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
+              <span className="flex items-center gap-1 text-slate-400 font-bold">
+                <ShoppingBag className="w-3.5 h-3.5 text-teal-400" /> الواصل:
+              </span>
               <span className={`font-black ${remaining > 0 ? "text-rose-400" : "text-emerald-400"}`}>
-                {paidNum.toLocaleString()} د.ع
+                {activeAlert.paidAmount.toLocaleString()}
                 {remaining > 0 && <span className="text-[10px] text-rose-300 mr-1">(باقي {remaining.toLocaleString()})</span>}
               </span>
             </div>
 
-            {/* رقم الهاتف وزر الواتساب المباشر */}
-            {activeAlertOrder.customerPhone && (
-              <div className="col-span-full flex items-center justify-between p-2.5 bg-slate-900/60 rounded-xl border border-slate-700/40">
-                <div className="flex items-center gap-2 text-slate-300 font-bold">
+            {activeAlert.customerPhone && (
+              <div className="col-span-2 flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
+                <div className="flex items-center gap-2 text-slate-200 font-bold">
                   <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="font-mono text-white text-sm" dir="ltr">{activeAlertOrder.customerPhone}</span>
+                  <span className="font-mono text-white text-xs sm:text-sm" dir="ltr">{activeAlert.customerPhone}</span>
                 </div>
-                <a 
-                  href={`https://wa.me/${activeAlertOrder.customerPhone.replace(/[^0-9]/g, '')}`}
+                <a
+                  href={`https://wa.me/${activeAlert.customerPhone.replace(/[^0-9]/g, "")}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1 shadow-sm transition"
+                  className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center gap-1 shadow-sm transition"
                 >
-                  <span>مراسلة واتساب</span>
+                  <span>واتساب</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
             )}
 
-            {/* العنوان والملاحظات */}
-            {activeAlertOrder.address && (
-              <div className="col-span-full flex items-start gap-2 text-slate-300 p-2.5 bg-slate-900/60 rounded-xl border border-slate-700/40">
+            {activeAlert.address && (
+              <div className="col-span-2 flex items-start gap-2 text-slate-200 p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
                 <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-400 text-xs block">عنوان التسليم:</span>
-                  <span className="font-bold text-white text-xs">{activeAlertOrder.address}</span>
-                </div>
+                <span className="font-bold text-xs leading-snug">{activeAlert.address}</span>
               </div>
             )}
 
-            {activeAlertOrder.notes && (
-              <div className="col-span-full p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl">
-                <span className="text-amber-400 font-black text-xs block mb-0.5">ملاحظات الطلب:</span>
-                <p className="text-xs text-slate-200 font-bold leading-relaxed">{activeAlertOrder.notes}</p>
+            {activeAlert.notes && (
+              <div className="col-span-2 p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl">
+                <span className="text-amber-300 font-black text-[11px] block mb-0.5">ملاحظات:</span>
+                <p className="text-xs text-slate-200 font-bold leading-relaxed">{activeAlert.notes}</p>
               </div>
             )}
 
-            {/* معاينة صورة الكيكة إذا وجدت */}
-            {activeAlertOrder.image && (
-              <div className="col-span-full flex items-center gap-3 p-2 bg-slate-900/80 rounded-xl border border-slate-700/40">
-                <img 
-                  src={activeAlertOrder.image} 
-                  alt="صورة الكيكة" 
-                  className="w-16 h-16 rounded-lg object-cover border border-emerald-500/40 shrink-0" 
+            {activeAlert.image && (
+              <div className="col-span-2 flex items-center gap-3 p-2 bg-slate-900/80 rounded-xl border border-slate-700/40">
+                <img
+                  src={activeAlert.image}
+                  alt="صورة الكيكة"
+                  className="w-16 h-16 rounded-xl object-cover border border-emerald-500/40 shrink-0"
                 />
-                <div>
-                  <span className="text-xs font-black text-emerald-400 block">صورة الكيكة المرفقة</span>
-                  <span className="text-[10px] text-gray-400">تم حفظها وتوثيقها في سجل السوشيال</span>
+                <div className="min-w-0">
+                  <span className="text-xs font-black text-emerald-400 block">صورة الطلب المرفقة</span>
+                  <span className="text-[10px] text-slate-400">موثقة وجاهزة للمطابقة قبل التسليم</span>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* أزرار الإجراء المسرحي */}
-        <div className="flex flex-col sm:flex-row items-center gap-2.5 flex-shrink-0 pt-2 border-t border-slate-800">
+        {/* أزرار الإجراء المسرحي الذكي */}
+        <div className="relative z-10 flex flex-col sm:flex-row items-center gap-2 flex-shrink-0 pt-2 border-t border-slate-800">
           <button
+            type="button"
             onClick={handleMarkDeliveredInstantly}
             disabled={isDelivering}
-            className="w-full sm:flex-1 py-3 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 hover:scale-[1.02] active:scale-95 transition-all"
+            className="w-full sm:flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 active:scale-95 transition"
           >
             <CheckCircle2 className="w-5 h-5" />
-            <span>{isDelivering ? "جاري التوثيق..." : "تم التسليم وتوثيق الإنجاز فوراً ✅"}</span>
+            <span>{isDelivering ? "جاري التوثيق..." : "تم التسليم فوراً ✅"}</span>
           </button>
 
-          <button
-            onClick={handleOpenInHub}
-            className="w-full sm:w-auto py-3 px-5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-black text-xs flex items-center justify-center gap-1.5 border border-slate-700 transition-all active:scale-95"
-          >
-            <Eye className="w-4 h-4 text-emerald-400" />
-            <span>عرض بغرفة العمليات</span>
-            <ArrowLeft className="w-3.5 h-3.5" />
-          </button>
+          <div className="w-full sm:w-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSnooze30}
+              className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-black text-xs flex items-center justify-center gap-1.5 border border-amber-500/35 active:scale-95 transition"
+            >
+              <AlarmClock className="w-4 h-4 text-amber-400" />
+              <span>تأجيل 30د</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenInHub}
+              className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-black text-xs flex items-center justify-center gap-1.5 border border-slate-700 active:scale-95 transition"
+            >
+              <Eye className="w-4 h-4 text-emerald-400" />
+              <span>غرفة العمليات</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

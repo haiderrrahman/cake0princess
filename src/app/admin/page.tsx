@@ -274,14 +274,15 @@ export default function AdminDashboard() {
   const firstName = user?.displayName?.split(" ")[0] || "";
 
   const kpis = [
-    { label: "مبيعات اليوم", value: money(realStats?.todaySales), icon: Activity, tone: "text-emerald-600 dark:text-emerald-400" },
-    { label: "هذا الأسبوع", value: money(realStats?.weekSales), icon: TrendingUp, tone: "text-sky-600 dark:text-sky-400" },
-    { label: "هذا الشهر", value: money(realStats?.monthSales), icon: BarChart3, tone: "text-violet-600 dark:text-violet-400" },
+    { label: "مبيعات اليوم", value: money(realStats?.todaySales), icon: Activity, tone: "text-emerald-600 dark:text-emerald-400", iconBg: "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/25" },
+    { label: "هذا الأسبوع", value: money(realStats?.weekSales), icon: TrendingUp, tone: "text-sky-600 dark:text-sky-400", iconBg: "bg-gradient-to-br from-sky-500 to-blue-600 shadow-sky-500/25" },
+    { label: "هذا الشهر", value: money(realStats?.monthSales), icon: BarChart3, tone: "text-violet-600 dark:text-violet-400", iconBg: "bg-gradient-to-br from-violet-500 to-purple-600 shadow-violet-500/25" },
     {
       label: "صافي الربح",
       value: money(realStats?.netProfit),
       icon: Wallet,
       tone: (Number(realStats?.netProfit) || 0) < 0 ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400",
+      iconBg: (Number(realStats?.netProfit) || 0) < 0 ? "bg-gradient-to-br from-rose-500 to-red-600 shadow-rose-500/25" : "bg-gradient-to-br from-amber-500 to-orange-600 shadow-amber-500/25",
       note: profitMargin > 0 ? `هامش ${profitMargin}%` : undefined,
     },
   ];
@@ -294,25 +295,25 @@ export default function AdminDashboard() {
       tiles: [
         {
           title: "طلبات السوشيال", subtitle: "واتساب، انستغرام، فيسبوك", href: "/admin/hub?tab=external", icon: Smartphone,
-          color: "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300",
+          color: "bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/30",
           badge: activeOperationalCounts.pendingExternal > 0 ? `${activeOperationalCounts.pendingExternal} قيد التنفيذ` : null,
           amount: money(realStats?.breakdown?.social),
         },
         {
           title: "طلبات التطبيق", subtitle: "طلبات زبائن المتجر الإلكتروني", href: "/admin/hub?tab=orders", icon: ShoppingCart,
-          color: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300",
+          color: "bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/30",
           badge: activeOperationalCounts.pendingApp > 0 ? `${activeOperationalCounts.pendingApp} نشط` : null,
           amount: money(realStats?.breakdown?.appCakes),
         },
         {
           title: "مواد الكيك أونلاين", subtitle: "طلبات المستلزمات من التطبيق", href: "/admin/hub?tab=supplies_orders", icon: ShoppingBag,
-          color: "bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300",
+          color: "bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-md shadow-violet-500/30",
           badge: activeOperationalCounts.pendingSupplies > 0 ? `${activeOperationalCounts.pendingSupplies} نشط` : null,
           amount: money(realStats?.breakdown?.appSupplies || 0),
         },
         {
           title: "مبيعات المحل", subtitle: "بيع مباشر للمستلزمات", href: "/admin/store-sales", icon: Store,
-          color: "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-300",
+          color: "bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md shadow-amber-500/30",
           amount: money(realStats?.breakdown?.storeSupplies),
         },
       ],
@@ -321,21 +322,21 @@ export default function AdminDashboard() {
       title: "البيت والمالية",
       hint: "الميزانية، الأرباح، الديون والمصاريف",
       tiles: [
-        { title: "إدارة المنزل", subtitle: "الميزانية، العائلة، الاحتياجات", href: "/admin/home-finance", icon: Home, color: "bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-300" },
+        { title: "إدارة المنزل", subtitle: "الميزانية، العائلة، الاحتياجات", href: "/admin/home-finance", icon: Home, color: "bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-md shadow-rose-500/30" },
         {
           title: "الجرد المالي", subtitle: "الإيرادات والأرباح", href: "/admin/finances", icon: DollarSign,
-          color: "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300",
+          color: "bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-md shadow-emerald-500/30",
           amount: money(realStats?.totalRevenue),
         },
         {
           title: "المطابقة والديون", subtitle: "صندوق الكيك وديون الراتب", href: "/admin/hub?tab=audit", icon: ShieldCheck,
-          color: "bg-orange-50 text-orange-600 dark:bg-orange-950/50 dark:text-orange-300",
+          color: "bg-gradient-to-br from-orange-500 to-red-600 text-white shadow-md shadow-orange-500/30",
           badge: debtRatio > 0 ? `${debtRatio}% دين` : null,
           amount: money(realStats?.totalSalaryDebt),
         },
         {
           title: "المصاريف", subtitle: "مصاريف الكيك والتشغيل", href: "/admin/expenses", icon: Receipt,
-          color: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+          color: "bg-gradient-to-br from-slate-600 to-slate-800 text-white shadow-md shadow-slate-500/30",
           amount: money(realStats?.totalExpenses),
         },
       ],
@@ -346,37 +347,37 @@ export default function AdminDashboard() {
       tiles: [
         {
           title: "المخزن", subtitle: "جرد المواد ودورات الشراء", href: "/admin/hub?tab=inventory", icon: Box,
-          color: "bg-teal-50 text-teal-600 dark:bg-teal-950/50 dark:text-teal-300",
+          color: "bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-md shadow-teal-500/30",
           amount: money(realStats?.cakeMaterialsExpense),
         },
-        { title: "منتجات الكيك", subtitle: "القائمة والأسعار", href: "/admin/products", icon: Cake, color: "bg-pink-50 text-pink-600 dark:bg-pink-950/50 dark:text-pink-300" },
-        { title: "مستلزمات المتجر", subtitle: "مواد تُباع للزبائن", href: "/admin/supplies", icon: Package, color: "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300" },
-        { title: "تصاميم خاصة", subtitle: "طلبات مخصصة بالصور", href: "/admin/custom-orders", icon: Sparkles, color: "bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-950/50 dark:text-fuchsia-300" },
-        { title: "التصنيفات", subtitle: "أقسام المعرض", href: "/admin/categories", icon: Layers, color: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
+        { title: "منتجات الكيك", subtitle: "القائمة والأسعار", href: "/admin/products", icon: Cake, color: "bg-gradient-to-br from-pink-500 to-rose-600 text-white shadow-md shadow-pink-500/30" },
+        { title: "مستلزمات المتجر", subtitle: "مواد تُباع للزبائن", href: "/admin/supplies", icon: Package, color: "bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-md shadow-indigo-500/30" },
+        { title: "تصاميم خاصة", subtitle: "طلبات مخصصة بالصور", href: "/admin/custom-orders", icon: Sparkles, color: "bg-gradient-to-br from-fuchsia-500 to-purple-600 text-white shadow-md shadow-fuchsia-500/30" },
+        { title: "التصنيفات", subtitle: "أقسام المعرض", href: "/admin/categories", icon: Layers, color: "bg-gradient-to-br from-cyan-600 to-sky-700 text-white shadow-md shadow-cyan-500/30" },
       ],
     },
     {
       title: "التسويق",
       hint: "واجهة المتجر والعروض",
       tiles: [
-        { title: "البنرات", subtitle: "حملات الصفحة الرئيسية", href: "/admin/banners", icon: ImageIcon, color: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300" },
-        { title: "الإعلانات", subtitle: "إعلانات ترويجية", href: "/admin/ads", icon: Megaphone, color: "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-300" },
-        { title: "العروض", subtitle: "أكواد وخصومات", href: "/admin/offers", icon: Tag, color: "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300" },
-        { title: "المسابقات", subtitle: "تفاعل الزبائن والجوائز", href: "/admin/competitions", icon: Award, color: "bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300" },
+        { title: "البنرات", subtitle: "حملات الصفحة الرئيسية", href: "/admin/banners", icon: ImageIcon, color: "bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/30" },
+        { title: "الإعلانات", subtitle: "إعلانات ترويجية", href: "/admin/ads", icon: Megaphone, color: "bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md shadow-amber-500/30" },
+        { title: "العروض", subtitle: "أكواد وخصومات", href: "/admin/offers", icon: Tag, color: "bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/30" },
+        { title: "المسابقات", subtitle: "تفاعل الزبائن والجوائز", href: "/admin/competitions", icon: Award, color: "bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-md shadow-violet-500/30" },
       ],
     },
     {
       title: "العملاء والأكاديمية",
       hint: "الزبائن، الحسابات والدورات",
       tiles: [
-        { title: "الزبائن", subtitle: "سجل العملاء والنقاط", href: "/admin/customers", icon: Users, color: "bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-300" },
+        { title: "الزبائن", subtitle: "سجل العملاء والنقاط", href: "/admin/customers", icon: Users, color: "bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-500/30" },
         {
           title: "الأكاديمية", subtitle: "دورات صناعة الكيك", href: "/admin/courses", icon: GraduationCap,
-          color: "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300",
+          color: "bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30",
           amount: (realStats?.breakdown?.appAcademy || 0) > 0 ? money(realStats?.breakdown?.appAcademy) : null,
         },
-        { title: "أرشيف الطلبات", subtitle: "كل طلبات التطبيق", href: "/admin/orders", icon: ClipboardList, color: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
-        { title: "المستخدمون", subtitle: "الحسابات والصلاحيات", href: "/admin/users", icon: Settings, color: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
+        { title: "أرشيف الطلبات", subtitle: "كل طلبات التطبيق", href: "/admin/orders", icon: ClipboardList, color: "bg-gradient-to-br from-slate-600 to-zinc-800 text-white shadow-md shadow-slate-500/30" },
+        { title: "المستخدمون", subtitle: "الحسابات والصلاحيات", href: "/admin/users", icon: Settings, color: "bg-gradient-to-br from-zinc-600 to-slate-800 text-white shadow-md shadow-zinc-500/30" },
       ],
     },
   ];
@@ -421,12 +422,14 @@ export default function AdminDashboard() {
         {/* ── المؤشرات ── */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {kpis.map((k) => (
-            <div key={k.label} className="bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 rounded-3xl p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{k.label}</span>
-                <k.icon className={`w-4 h-4 ${k.tone}`} />
+            <div key={k.label} className="bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 rounded-3xl p-4 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-600 dark:text-slate-300">{k.label}</span>
+                <span className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-md shrink-0 ${k.iconBg}`}>
+                  <k.icon className="w-4.5 h-4.5 stroke-[2.3]" />
+                </span>
               </div>
-              <p className={`mt-2 text-lg sm:text-xl font-black tracking-tight ${k.tone}`} dir="rtl">{k.value}</p>
+              <p className={`mt-2.5 text-lg sm:text-xl font-black tracking-tight ${k.tone}`} dir="rtl">{k.value}</p>
               {k.note && <p className="text-[10px] font-bold text-slate-400 mt-0.5">{k.note}</p>}
             </div>
           ))}
@@ -505,11 +508,11 @@ export default function AdminDashboard() {
                   className="group bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 hover:border-pink-300 dark:hover:border-pink-500/50 rounded-3xl p-4 flex flex-col gap-3 transition active:scale-[0.98]"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className={`w-10 h-10 rounded-2xl flex items-center justify-center ${t.color}`}>
-                      <t.icon className="w-5 h-5" />
+                    <span className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${t.color}`}>
+                      <t.icon className="w-6 h-6 stroke-[2.25]" />
                     </span>
                     {t.badge && (
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-pink-50 text-pink-700 dark:bg-pink-950/60 dark:text-pink-300">
+                      <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-pink-100 text-pink-700 dark:bg-pink-950/70 dark:text-pink-300 border border-pink-200/70 dark:border-pink-800/50">
                         {t.badge}
                       </span>
                     )}
