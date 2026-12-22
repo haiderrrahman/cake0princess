@@ -1,14 +1,14 @@
 "use client";
 import Image from "next/image";
 import Link from "next/link";
-import { Star, ShoppingCart, Search, ChevronLeft, Clock, Users, ArrowLeft, Sparkles, Cake, GraduationCap, Paintbrush, Trophy, Heart, Coffee, Gift, PlayCircle, Crown, Info, Baby } from "lucide-react";
+import { Star, ShoppingCart, Search, ChevronLeft, Clock, Users, ArrowLeft, Sparkles, Cake, GraduationCap, Paintbrush, Trophy, Heart, Coffee, Gift, PlayCircle, Crown, Info, Baby, X, Wrench, TrendingUp } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useCart } from "@/context/CartContext";
 import NotificationBadge from "@/components/NotificationBadge";
 import { useAuth } from "@/context/AuthContext";
-import { CURRENT_RELEASE } from "@/lib/appVersion";
+import { CURRENT_RELEASE, RELEASE_HISTORY } from "@/lib/appVersion";
 import dynamic from "next/dynamic";
 const AdminDashboard = dynamic(() => import("@/components/AdminDashboard"), { ssr: false });
 
@@ -167,53 +167,115 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Version & Update Reasons Bar right under كيك الأميرة */}
-        <div className="flex flex-col items-center mb-3">
+        {/* Compact Version Pill right under كيك الأميرة (details open only on click) */}
+        <div className="flex justify-center mb-3">
           <button
             type="button"
-            onClick={() => setShowReleaseNotes((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 text-[11px] font-black text-rose-700 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-900/50 transition cursor-pointer"
+            onClick={() => setShowReleaseNotes(true)}
+            dir="ltr"
+            title="عرض سجل التحديثات"
+            className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-white/80 dark:bg-white/10 border border-rose-200/80 dark:border-white/15 text-[11px] font-black text-rose-700 dark:text-rose-200 hover:bg-rose-50 dark:hover:bg-white/15 shadow-xs transition active:scale-95 cursor-pointer"
           >
             <Sparkles className="w-3 h-3 text-[#FF3366]" />
-            <span>تحديث {CURRENT_RELEASE.version}</span>
-            <span className="opacity-60">•</span>
-            <span className="font-bold truncate max-w-[180px] sm:max-w-xs">{CURRENT_RELEASE.title}</span>
-            <Info className="w-3 h-3 opacity-80 shrink-0" />
+            <span>{CURRENT_RELEASE.version}</span>
           </button>
+        </div>
 
-          {showReleaseNotes && (
-            <div className="mt-2 w-full max-w-md p-3.5 rounded-2xl bg-white/95 dark:bg-zinc-900/95 border border-rose-200 dark:border-rose-800/70 shadow-lg text-right space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between gap-2 border-b border-gray-100 dark:border-zinc-800 pb-1.5">
-                <span className="text-xs font-black text-gray-900 dark:text-white">
-                  🚀 التحديث {CURRENT_RELEASE.version} ({CURRENT_RELEASE.date})
-                </span>
+        {/* Changelog Modal (سجل التحديثات) */}
+        {showReleaseNotes && (
+          <div
+            dir="rtl"
+            className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setShowReleaseNotes(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[84vh] flex flex-col rounded-3xl bg-white dark:bg-[#14111D] border border-rose-100 dark:border-white/10 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-100 dark:border-white/10 bg-gradient-to-l from-rose-50/80 to-white dark:from-rose-950/30 dark:to-[#14111D]">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#FF3366] to-pink-600 text-white flex items-center justify-center shadow-md shadow-rose-500/25">
+                    <Sparkles className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-black text-gray-900 dark:text-white leading-tight">
+                      سجل التحديثات
+                    </h2>
+                    <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400">
+                      الإصدار الحالي {CURRENT_RELEASE.version.replace(/^v/i, "")}
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowReleaseNotes(false)}
-                  className="text-[11px] font-black text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                  aria-label="إغلاق"
+                  className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/20 text-gray-600 dark:text-gray-300 flex items-center justify-center transition cursor-pointer"
                 >
-                  إغلاق ✕
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="text-[11px] font-black text-[#FF3366]">
-                {CURRENT_RELEASE.title}
+
+              {/* Scrollable Changelog Body */}
+              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+                {RELEASE_HISTORY.map((rel) => (
+                  <div key={rel.version} className="space-y-2.5 pb-4 border-b border-gray-100 dark:border-white/10 last:border-b-0 last:pb-0">
+                    <div className="text-sm font-black text-gray-900 dark:text-white leading-snug">
+                      <span dir="ltr" className="text-[#FF3366]">{rel.version}</span>
+                      <span> — {rel.title} </span>
+                      <span dir="ltr" className="text-[11px] font-bold text-gray-400">({rel.date})</span>
+                    </div>
+
+                    <ul className="space-y-2">
+                      {rel.changes.map((ch, idx) => {
+                        const badge =
+                          ch.kind === "fix"
+                            ? {
+                                label: "إصلاح",
+                                icon: Wrench,
+                                cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60",
+                              }
+                            : ch.kind === "improve"
+                            ? {
+                                label: "تحسين",
+                                icon: TrendingUp,
+                                cls: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60",
+                              }
+                            : {
+                                label: "ميزة",
+                                icon: Sparkles,
+                                cls: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/60",
+                              };
+                        const BadgeIcon = badge.icon;
+                        return (
+                          <li key={idx} className="flex items-start gap-2.5 text-xs font-bold text-gray-700 dark:text-gray-300 leading-relaxed">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-black shrink-0 mt-0.5 ${badge.cls}`}>
+                              <BadgeIcon className="w-2.5 h-2.5" />
+                              <span>{badge.label}</span>
+                            </span>
+                            <span className="flex-1">{ch.text}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
               </div>
-              <div className="space-y-1">
-                <span className="text-[10px] font-black text-gray-500 dark:text-gray-400 block">
-                  أسباب وما تم في هذا التحديث:
-                </span>
-                <ul className="space-y-1 text-[11px] font-bold text-gray-700 dark:text-gray-300">
-                  {CURRENT_RELEASE.reasons.map((r, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <span className="text-emerald-500 shrink-0">✓</span>
-                      <span>{r}</span>
-                    </li>
-                  ))}
-                </ul>
+
+              {/* Footer */}
+              <div className="px-5 py-3 border-t border-gray-100 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.02] flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowReleaseNotes(false)}
+                  className="px-6 py-2 rounded-xl bg-gradient-to-r from-[#FF3366] to-pink-600 hover:opacity-95 text-white text-xs font-black shadow-md shadow-rose-500/20 active:scale-95 transition cursor-pointer"
+                >
+                  تم
+                </button>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Search */}
         <form onSubmit={handleSearchSubmit} className="relative">
