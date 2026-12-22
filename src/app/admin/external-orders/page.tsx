@@ -283,7 +283,10 @@ export default function ExternalOrdersAdmin() {
       return;
     }
     try {
-      await updateDoc(doc(db, "external_orders", order.id), { status: newStatus });
+      await updateDoc(doc(db, "external_orders", order.id), {
+        status: newStatus,
+        ...(order.status === "delivered" ? { deliveredAt: deleteField() } : {}),
+      });
       toast.success("تم تحديث الحالة");
     } catch (e) {
       toast.error(`تعذر تحديث الحالة: ${describeFirebaseError(e)}`);
@@ -317,6 +320,7 @@ export default function ExternalOrdersAdmin() {
         status: "delivered", 
         paidAmount: finalPaidAmount,
         isDebtSettled: false,
+        deliveredAt: serverTimestamp(),
       });
       toast.success("تم تحديث الطلب بنجاح");
       setSettleOrder(null);
@@ -340,8 +344,8 @@ export default function ExternalOrdersAdmin() {
   const filteredOrders = useMemo(() => {
     const q = normalizeArabic(searchQuery);
     const qDigits = q.replace(/\D/g, "");
-    const deliveryMs = (o: any) => toMillis(o.deliveryDate) || FAR_FUTURE; // بدون تاريخ → آخر القائمة
-    const isDone = (o: any) => o.status === "delivered" || o.status === "completed";
+    const isDelivered = (o: any) => o.status === "delivered" || o.status === "completed";
+    const isCancelled = (o: any) => o.status === "cancelled";
 
     return orders
       .filter((o) => {
@@ -355,7 +359,20 @@ export default function ExternalOrdersAdmin() {
         );
       })
       .sort((a, b) => {
-        // الأحدث بالبداية والأقدم بالأخير
+        // 1. غير المسلّم يبقى بالأعلى دائماً (0)، المسلّم ينزل للأسفل (1)، الملغى بالآخر (2)
+        const rank = (o: any) => (isCancelled(o) ? 2 : isDelivered(o) ? 1 : 0);
+        const rA = rank(a);
+        const rB = rank(b);
+        if (rA !== rB) return rA - rB;
+
+        // 2. داخل المسلّم: حسب وقت/ترتيب التسليم (الأحدث بالبداية والأقدم بالأخير)
+        if (rA === 1) {
+          const dA = toMillis(a.deliveredAt) || toMillis(a.deliveryDate) || toMillis(a.createdAt) || 0;
+          const dB = toMillis(b.deliveredAt) || toMillis(b.deliveryDate) || toMillis(b.createdAt) || 0;
+          return dB - dA;
+        }
+
+        // 3. داخل غير المسلّم (والملغى): الأحدث بالبداية والأقدم بالأخير
         const tA = toMillis(a.createdAt) || toMillis(a.deliveryDate) || 0;
         const tB = toMillis(b.createdAt) || toMillis(b.deliveryDate) || 0;
         return tB - tA;

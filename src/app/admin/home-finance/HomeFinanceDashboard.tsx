@@ -198,7 +198,8 @@ interface Debt {
   totalMonths?: number;
   initialPaidMonths?: number;
   downPayment?: number;
-  payments: { date: string; amount: number; type?: "دين لي" | "دين علي"; note?: string; expenseOrIncomeId?: string }[];
+  offBudget?: boolean;
+  payments: { date: string; amount: number; type?: "دين لي" | "دين علي"; note?: string; expenseOrIncomeId?: string; offBudget?: boolean }[];
   associatedRecordId?: string;
   createdAt: string;
 }
@@ -833,6 +834,17 @@ export default function HomeFinanceDashboard() {
   const [editDebt, setEditDebt] = useState<Debt | null>(null);
   const [showDebtModal, setShowDebtModal] = useState(false);
   const [isAdvancedDebt, setIsAdvancedDebt] = useState(false);
+  const [debtOffBudget, setDebtOffBudget] = useState(false);
+  const [debtPayModal, setDebtPayModal] = useState<{
+    debt: Debt;
+    direction: "دين علي" | "دين لي";
+    title: string;
+    message: string;
+    amount: string;
+    date: string;
+    note: string;
+    offBudget: boolean;
+  } | null>(null);
   const [showDebtHistory, setShowDebtHistory] = useState<string | null>(null);
   const [expNameInput, setExpNameInput] = useState("");
   const [showExpSuggestions, setShowExpSuggestions] = useState(false);
@@ -1033,7 +1045,12 @@ export default function HomeFinanceDashboard() {
   }, [showNeedModal, editNeed]);
 
   useEffect(() => {
-    if (showDebtModal && !editDebt) setDebtNameInput("");
+    if (showDebtModal && !editDebt) {
+      setDebtNameInput("");
+      setDebtOffBudget(false);
+    } else if (showDebtModal && editDebt) {
+      setDebtOffBudget(Boolean(editDebt.offBudget || !editDebt.associatedRecordId));
+    }
   }, [showDebtModal, editDebt]);
 
   useEffect(() => {
@@ -4090,6 +4107,7 @@ setEditInventory(null);
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const isEdit = !!editDebt;
+    const isOffBudget = debtOffBudget;
     
     let amount = Number(fd.get("amount"));
     const downPayment = isAdvancedDebt ? Number(fd.get("downPayment")) : 0;
@@ -4105,40 +4123,59 @@ setEditInventory(null);
     
     if (!isEdit && isAdvancedDebt) {
       if (downPayment > 0) {
-        initialPayments.push({ date: today(), amount: downPayment, expenseOrIncomeId: "DOWNPAYMENT_" + Date.now() });
+        initialPayments.push({ date: today(), amount: downPayment, offBudget: true, note: "مقدمة" });
       }
       if (initialPaidMonths > 0) {
-        initialPayments.push({ date: today(), amount: monthlyInstallment * initialPaidMonths, expenseOrIncomeId: "INITIALPAID_" + Date.now() });
+        initialPayments.push({ date: today(), amount: monthlyInstallment * initialPaidMonths, offBudget: true, note: `أشهر مدفوعة مسبقاً (${initialPaidMonths})` });
       }
     }
 
-    const recordId = isEdit && editDebt!.associatedRecordId ? editDebt!.associatedRecordId : Date.now().toString();
+    const debtType = ((fd.get("type") as "دين لي" | "دين علي") || editDebt?.type || "دين علي");
+    const recordId = isOffBudget
+      ? undefined
+      : (isEdit && editDebt!.associatedRecordId ? editDebt!.associatedRecordId : Date.now().toString());
 
     const item: Debt = {
       id: isEdit ? editDebt!.id : Date.now().toString(),
-      person: fd.get("person") as string,
-      type: fd.get("type") as "دين لي" | "دين علي",
+      person: (fd.get("person") as string || "").trim(),
+      type: debtType,
       amount: amount || 0,
-      date: (fd.get("date") || fd.get("startDate")) as string,
+      date: (fd.get("date") || fd.get("startDate") || today()) as string,
       payments: initialPayments,
       createdAt: isEdit ? editDebt!.createdAt : new Date().toISOString(),
-      associatedRecordId: recordId,
+      offBudget: isOffBudget,
+      ...(recordId ? { associatedRecordId: recordId } : {}),
     };
     if (monthlyInstallment) item.monthlyInstallment = monthlyInstallment;
     if (totalMonths) item.totalMonths = totalMonths;
     if (initialPaidMonths) item.initialPaidMonths = initialPaidMonths;
     if (downPayment) item.downPayment = downPayment;
+
     if (isEdit) {
       const updated = debts.map(x => x.id === item.id ? item : x);
       setDebts(updated);
       syncToFirebase("debts", updated);
       toast.success("تم التعديل");
 
-      if (editDebt?.associatedRecordId) {
+      if (isOffBudget) {
+        // إزالة أي أثر سابق من الميزانية إذا حوّله المستخدم لخارج الميزانية
+        if (editDebt?.associatedRecordId) {
+          const nextIncomes = incomes.filter(i => i.id !== editDebt.associatedRecordId);
+          if (nextIncomes.length !== incomes.length) {
+            setIncomes(nextIncomes);
+            syncToFirebase("incomes", nextIncomes);
+          }
+          const nextExpenses = expenses.filter(ex => ex.id !== editDebt.associatedRecordId);
+          if (nextExpenses.length !== expenses.length) {
+            setExpenses(nextExpenses);
+            syncToFirebase("expenses", nextExpenses);
+          }
+        }
+      } else if (editDebt?.associatedRecordId) {
         if (item.type === "دين علي") {
           const existingInc = incomes.find(i => i.id === editDebt.associatedRecordId);
           if (existingInc) {
-            const updatedIncomes = incomes.map(inc => inc.id === editDebt.associatedRecordId ? { ...inc, amount: item.amount, name: `استلام سلفة/دين من: ${item.person}` } : inc);
+            const updatedIncomes = incomes.map(inc => inc.id === editDebt.associatedRecordId ? { ...inc, amount: item.amount, date: item.date, name: `استلام سلفة/دين من: ${item.person}` } : inc);
             setIncomes(updatedIncomes);
             syncToFirebase("incomes", updatedIncomes);
           } else {
@@ -4156,7 +4193,7 @@ setEditInventory(null);
         } else {
           const existingExp = expenses.find(e => e.id === editDebt.associatedRecordId);
           if (existingExp) {
-            const updatedExps = expenses.map(exp => exp.id === editDebt.associatedRecordId ? { ...exp, amount: item.amount, name: `إعطاء سلفة/دين لـ: ${item.person}` } : exp);
+            const updatedExps = expenses.map(exp => exp.id === editDebt.associatedRecordId ? { ...exp, amount: item.amount, date: item.date, name: `إعطاء سلفة/دين لـ: ${item.person}` } : exp);
             setExpenses(updatedExps);
             syncToFirebase("expenses", updatedExps);
           } else {
@@ -4172,10 +4209,17 @@ setEditInventory(null);
             }
           }
         }
-      } else {
-        // Old debt without associated record, upgrade it by creating the record now
+      }
+    } else {
+      const updated = [item, ...debts];
+      setDebts(updated);
+      syncToFirebase("debts", updated);
+      toast.success(isOffBudget ? "تم إضافة الدين (خارج ميزانية الدورة)" : "تم إضافة الدين");
+
+      // التأثير على الرصيد الصافي للديون الجديدة فقط إذا كان ضمن الميزانية
+      if (!isOffBudget && recordId) {
         if (item.type === "دين علي") {
-          const newIncome: Income = {
+          const income: Income = {
             id: recordId,
             name: `استلام سلفة/دين من: ${item.person}`,
             amount: item.amount,
@@ -4183,11 +4227,11 @@ setEditInventory(null);
             date: item.date,
             createdAt: new Date().toISOString(),
           };
-          const updatedIncomes = [newIncome, ...incomes];
+          const updatedIncomes = [income, ...incomes];
           setIncomes(updatedIncomes);
           syncToFirebase("incomes", updatedIncomes);
         } else {
-          const newExp: Expense = {
+          const expense: Expense = {
             id: recordId,
             name: `إعطاء سلفة/دين لـ: ${item.person}`,
             category: "ديون وأقساط",
@@ -4195,70 +4239,46 @@ setEditInventory(null);
             date: item.date,
             createdAt: new Date().toISOString(),
           };
-          const updatedExps = [newExp, ...expenses];
-          setExpenses(updatedExps);
-          syncToFirebase("expenses", updatedExps);
+          const updatedExpenses = [expense, ...expenses];
+          setExpenses(updatedExpenses);
+          syncToFirebase("expenses", updatedExpenses);
         }
-      }
-    } else {
-      const updated = [item, ...debts];
-      setDebts(updated);
-      syncToFirebase("debts", updated);
-      toast.success("تم إضافة الدين");
-
-      // التأثير على الرصيد الصافي للديون الجديدة (سلفة نقداً)
-      if (item.type === "دين علي") {
-        // استلمت سلفة -> دخل
-        const income: Income = {
-          id: recordId,
-          name: `استلام سلفة/دين من: ${item.person}`,
-          amount: item.amount,
-          type: "إضافي",
-          date: item.date,
-          createdAt: new Date().toISOString(),
-        };
-        const updatedIncomes = [income, ...incomes];
-        setIncomes(updatedIncomes);
-        syncToFirebase("incomes", updatedIncomes);
-      } else {
-        // أعطيت سلفة -> مصروف
-        const expense: Expense = {
-          id: recordId,
-          name: `إعطاء سلفة/دين لـ: ${item.person}`,
-          category: "ديون وأقساط",
-          amount: item.amount,
-          date: item.date,
-          createdAt: new Date().toISOString(),
-        };
-        const updatedExpenses = [expense, ...expenses];
-        setExpenses(updatedExpenses);
-        syncToFirebase("expenses", updatedExpenses);
       }
     }
     e.currentTarget.reset();
     setDebtNameInput("");
+    setDebtOffBudget(false);
     setShowDebtModal(false);
     setEditDebt(null);
 };
 
   const handleDeleteDebt = async (id: string) => {
-    if (!(await customConfirm("هل أنت متأكد من الحذف؟"))) return;
+    if (!(await customConfirm("هل أنت متأكد من حذف هذا الدين وجميع سجلاته المرتبطة؟"))) return;
     const debtToDelete = debts.find(x => x.id === id);
     const updated = debts.filter(x => x.id !== id);
     setDebts(updated);
     syncToFirebase("debts", updated);
 
-    if (debtToDelete?.associatedRecordId) {
-      if (debtToDelete.type === "دين علي") {
-        const updatedIncomes = incomes.filter(i => i.id !== debtToDelete.associatedRecordId);
-        setIncomes(updatedIncomes);
-        syncToFirebase("incomes", updatedIncomes);
-      } else {
-        const updatedExps = expenses.filter(e => e.id !== debtToDelete.associatedRecordId);
-        setExpenses(updatedExps);
-        syncToFirebase("expenses", updatedExps);
+    if (debtToDelete) {
+      const linkedIds = new Set<string>();
+      if (debtToDelete.associatedRecordId) linkedIds.add(debtToDelete.associatedRecordId);
+      debtToDelete.payments.forEach(p => {
+        if (p.expenseOrIncomeId) linkedIds.add(p.expenseOrIncomeId);
+      });
+      if (linkedIds.size > 0) {
+        const updatedIncomes = incomes.filter(i => !linkedIds.has(i.id));
+        if (updatedIncomes.length !== incomes.length) {
+          setIncomes(updatedIncomes);
+          syncToFirebase("incomes", updatedIncomes);
+        }
+        const updatedExps = expenses.filter(e => !linkedIds.has(e.id));
+        if (updatedExps.length !== expenses.length) {
+          setExpenses(updatedExps);
+          syncToFirebase("expenses", updatedExps);
+        }
       }
     }
+    toast.success("تم حذف الدين بنجاح");
   };
 
   const handlePayDebt = (debt: Debt, forceDirection?: "دين علي" | "دين لي") => {
@@ -4403,53 +4423,156 @@ setEditInventory(null);
       : `أدخل المبلغ الذي أقرضته إضافياً لـ ${debt.person} (يزيد ديني عليه):`;
 
     let defaultVal = "";
-    if (isPayingOwedDebt || isCollectingDebt) {
+    if (debt.monthlyInstallment && debt.totalMonths && !isDirectionChosen) {
+      const remainingInstallment = Math.max(0, (debt.amount - paidOnMe) + paidForMe);
+      const paymentAmount = Math.min(debt.monthlyInstallment, Math.max(remainingInstallment, 0));
+      if (paymentAmount > 0) defaultVal = paymentAmount.toString();
+    } else if (isPayingOwedDebt || isCollectingDebt) {
       if (netRemaining > 0) defaultVal = netRemaining.toString();
     }
 
-    showPrompt(promptTitle, (amountStr) => {
-      const actualAmount = Number(amountStr);
-      if (isNaN(actualAmount) || actualAmount <= 0) { toast.error("مبلغ غير صحيح"); return; }
+    setDebtPayModal({
+      debt,
+      direction,
+      title: promptTitle,
+      message: promptMsg,
+      amount: defaultVal,
+      date: today(),
+      note: "",
+      offBudget: false,
+    });
+  };
 
-      const recordId = Date.now().toString();
-      
-      // إذا كان "دين لي" (استرجاع أموال أو سداد لي) -> يضاف للدخل
+  const handleConfirmDebtPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!debtPayModal) return;
+    const { debt, direction, amount, date, note, offBudget } = debtPayModal;
+    const actualAmount = Number(amount);
+    if (isNaN(actualAmount) || actualAmount <= 0) {
+      toast.error("أدخل مبلغاً صحيحاً أكبر من صفر");
+      return;
+    }
+
+    const payDate = date || today();
+    const isOwedToMe = direction === "دين لي";
+    const recordId = offBudget ? undefined : Date.now().toString();
+
+    if (!offBudget && recordId) {
       if (isOwedToMe) {
         const income: Income = {
           id: recordId,
-          name: `تسديد دين من: ${debt.person}`,
+          name: `تسديد دين من: ${debt.person}${note.trim() ? ` (${note.trim()})` : ""}`,
           amount: actualAmount,
           type: "إضافي",
-          date: today(),
+          date: payDate,
           createdAt: new Date().toISOString(),
         };
         const updatedIncomes = [income, ...incomes];
         setIncomes(updatedIncomes);
         syncToFirebase("incomes", updatedIncomes);
       } else {
-        // إذا كان "دين عليّ" (دفعت أنا ديناً) -> يسجل كمصروف
         const expense: Expense = {
           id: recordId,
-          name: `تسديد دين لـ: ${debt.person}`,
+          name: `تسديد دين لـ: ${debt.person}${note.trim() ? ` (${note.trim()})` : ""}`,
           category: "ديون وأقساط",
           amount: actualAmount,
-          date: today(),
+          date: payDate,
           createdAt: new Date().toISOString(),
         };
         const updatedExpenses = [expense, ...expenses];
         setExpenses(updatedExpenses);
         syncToFirebase("expenses", updatedExpenses);
       }
-      
-      const payment = { date: new Date().toISOString(), amount: actualAmount, type: direction, expenseOrIncomeId: recordId };
-      const updatedDebts = debts.map(x => x.id === debt.id ? {
-        ...x,
-        payments: [...x.payments, payment]
-      } : x);
-      setDebts(updatedDebts);
-      syncToFirebase("debts", updatedDebts);
+    }
+
+    const payment: Debt["payments"][number] = {
+      date: payDate,
+      amount: actualAmount,
+      type: direction,
+      ...(note.trim() ? { note: note.trim() } : {}),
+      ...(offBudget ? { offBudget: true } : {}),
+      ...(recordId ? { expenseOrIncomeId: recordId } : {}),
+    };
+
+    const updatedDebts = debts.map(x => x.id === debt.id ? {
+      ...x,
+      payments: [...x.payments, payment],
+    } : x);
+    setDebts(updatedDebts);
+    syncToFirebase("debts", updatedDebts);
+    setDebtPayModal(null);
+
+    if (offBudget) {
+      toast.success(`تم تسجيل تسديد سابق لـ ${debt.person} بدون خصم من رصيد الدورة ✅`);
+    } else {
       toast.success(isOwedToMe ? `تم تسجيل استلام دين من ${debt.person} (دخل بالميزانية)` : `تم تسجيل دفع دين لـ ${debt.person} (مصروف بالميزانية)`);
-    }, defaultVal, "أدخل المبلغ...", promptMsg);
+    }
+  };
+
+  const handleDetachDebtPaymentFromBudget = async (debt: Debt, paymentIndex: number) => {
+    const pay = debt.payments[paymentIndex];
+    if (!pay) return;
+    const ok = await customConfirm(
+      `تحويل دفعة (${fmt(pay.amount)} د.ع) إلى "تسديد سابق / خارج الميزانية"؟\nسيتم حذف أثرها من المصاريف/الدخل وإبقائها مسجلة ضمن تسديدات دين ${debt.person}.`,
+      { confirmText: "نعم، حوّلها لتسديد سابق", cancelText: "إلغاء" }
+    );
+    if (!ok) return;
+
+    if (pay.expenseOrIncomeId) {
+      const nextIncomes = incomes.filter(i => i.id !== pay.expenseOrIncomeId);
+      if (nextIncomes.length !== incomes.length) {
+        setIncomes(nextIncomes);
+        syncToFirebase("incomes", nextIncomes);
+      }
+      const nextExpenses = expenses.filter(ex => ex.id !== pay.expenseOrIncomeId);
+      if (nextExpenses.length !== expenses.length) {
+        setExpenses(nextExpenses);
+        syncToFirebase("expenses", nextExpenses);
+      }
+    }
+
+    const updatedDebts = debts.map(x => {
+      if (x.id !== debt.id) return x;
+      const nextPayments = x.payments.map((p, idx) => {
+        if (idx !== paymentIndex) return p;
+        const { expenseOrIncomeId: _removed, ...rest } = p;
+        return { ...rest, offBudget: true, note: p.note || "تسديد سابق (خارج الميزانية)" };
+      });
+      return { ...x, payments: nextPayments };
+    });
+    setDebts(updatedDebts);
+    syncToFirebase("debts", updatedDebts);
+    toast.success("تم تحويل الدفعة إلى تسديد سابق وإزالة أثرها من الرصيد الصافي ✅");
+  };
+
+  const handleDeleteSpecificDebtPayment = async (debt: Debt, paymentIndex: number) => {
+    const pay = debt.payments[paymentIndex];
+    if (!pay) return;
+    const ok = await customConfirm(`حذف هذه الدفعة (${fmt(pay.amount)} د.ع) من سجل ${debt.person}؟`, {
+      confirmText: "حذف الدفعة",
+      cancelText: "إلغاء",
+    });
+    if (!ok) return;
+
+    if (pay.expenseOrIncomeId) {
+      const nextIncomes = incomes.filter(i => i.id !== pay.expenseOrIncomeId);
+      if (nextIncomes.length !== incomes.length) {
+        setIncomes(nextIncomes);
+        syncToFirebase("incomes", nextIncomes);
+      }
+      const nextExpenses = expenses.filter(ex => ex.id !== pay.expenseOrIncomeId);
+      if (nextExpenses.length !== expenses.length) {
+        setExpenses(nextExpenses);
+        syncToFirebase("expenses", nextExpenses);
+      }
+    }
+
+    const updatedDebts = debts.map(x =>
+      x.id === debt.id ? { ...x, payments: x.payments.filter((_, idx) => idx !== paymentIndex) } : x
+    );
+    setDebts(updatedDebts);
+    syncToFirebase("debts", updatedDebts);
+    toast.success("تم حذف الدفعة بنجاح");
   };
 
   const handleSaveTrip = (e: React.FormEvent<HTMLFormElement>) => {
@@ -4903,8 +5026,8 @@ setEditTrip(null);
         </div>
       )}
 
-      {/* ═══════════════ MODERN LUXURY HEADER ═══════════════ */}
-      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-14 pb-6 px-4 sm:px-6 overflow-hidden shadow-xl border-b border-white/10 transition-colors">
+      {/* ═══════════════ MODERN LUXURY HEADER (COMPACT & CLEAN) ═══════════════ */}
+      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-10 pb-4 px-4 sm:px-6 overflow-hidden shadow-lg border-b border-white/10 transition-colors">
         {/* Glow Blobs */}
         <div className="absolute top-0 right-0 w-80 h-80 bg-purple-500/20 blur-[110px] rounded-full -translate-y-1/2 translate-x-1/4 pointer-events-none" />
         <div className="absolute bottom-0 left-0 w-64 h-64 bg-pink-500/15 blur-[90px] rounded-full translate-y-1/2 -translate-x-1/4 pointer-events-none" />
@@ -4996,79 +5119,96 @@ setEditTrip(null);
         )}
       </div>
 
-      {/* ═══════════════ TOP MAIN BALANCE & HEALTH SECTION (ABOVE OVERVIEW TABS) ═══════════════ */}
-      <div className="px-3 sm:px-5 pt-4">
-        {/* Main Balance Card with Health Score */}
-        <div className="bg-gradient-to-br from-indigo-50/90 via-purple-50/80 to-pink-50/80 dark:from-indigo-500/20 dark:via-purple-500/20 dark:to-pink-500/20 backdrop-blur-xl rounded-[2rem] p-5 sm:p-6 border border-purple-200/60 dark:border-white/20 shadow-md dark:shadow-2xl relative overflow-hidden group mb-3">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 mb-2 flex-wrap">
-                <div className="p-2 bg-white dark:bg-white/10 rounded-xl shadow-sm backdrop-blur-md">
-                  <Wallet className="w-5 h-5 text-purple-600 dark:text-purple-200" />
+      {/* ═══════════════ TOP MAIN BALANCE (FULL ON OVERVIEW, COMPACT STRIP ON SUB-TABS) ═══════════════ */}
+      <div className="px-3 sm:px-5 pt-3">
+        {activeTab === "overview" ? (
+          <div className="bg-gradient-to-br from-indigo-50/90 via-purple-50/80 to-pink-50/80 dark:from-indigo-500/20 dark:via-purple-500/20 dark:to-pink-500/20 backdrop-blur-xl rounded-[1.8rem] p-4 sm:p-5 border border-purple-200/60 dark:border-white/20 shadow-md dark:shadow-2xl relative overflow-hidden group">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                  <div className="p-1.5 bg-white dark:bg-white/10 rounded-xl shadow-sm backdrop-blur-md">
+                    <Wallet className="w-4 h-4 text-purple-600 dark:text-purple-200" />
+                  </div>
+                  <span className="text-purple-900 dark:text-purple-100 text-xs sm:text-sm font-black tracking-wide">الرصيد الصافي للشهر</span>
+                  
+                  {/* Financial Health Score Pill */}
+                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                    smartFinancialIntelligence.healthScore >= 80 
+                      ? "bg-emerald-100 border-emerald-300 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-300"
+                      : smartFinancialIntelligence.healthScore >= 50
+                        ? "bg-amber-100 border-amber-300 text-amber-800 dark:bg-amber-500/20 dark:border-amber-400/50 dark:text-amber-300"
+                        : "bg-rose-100 border-rose-300 text-rose-800 dark:bg-rose-500/20 dark:border-rose-400/50 dark:text-rose-300"
+                  }`}>
+                    نبض الميزانية: {smartFinancialIntelligence.healthScore}/100
+                  </span>
                 </div>
-                <span className="text-purple-900 dark:text-purple-100 text-sm font-black tracking-wide">الرصيد الصافي للشهر</span>
-                
-                {/* Financial Health Score Pill */}
-                <span className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${
-                  smartFinancialIntelligence.healthScore >= 80 
-                    ? "bg-emerald-100 border-emerald-300 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-300"
-                    : smartFinancialIntelligence.healthScore >= 50
-                      ? "bg-amber-100 border-amber-300 text-amber-800 dark:bg-amber-500/20 dark:border-amber-400/50 dark:text-amber-300"
-                      : "bg-rose-100 border-rose-300 text-rose-800 dark:bg-rose-500/20 dark:border-rose-400/50 dark:text-rose-300 animate-pulse"
-                }`}>
-                  نبض الميزانية: {smartFinancialIntelligence.healthScore}/100
-                </span>
-              </div>
 
-              <div className={`text-4xl md:text-5xl font-black tracking-tight ${balance < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-300"}`}>
-                {dataLoading ? (
-                  <span className="opacity-40 animate-pulse text-2xl md:text-3xl">جاري الحساب...</span>
-                ) : (
-                  <>
-                    {fmt(balance)} <span className="text-xl md:text-2xl font-bold text-slate-500 dark:text-white/50">د.ع</span>
-                  </>
+                <div className={`text-3xl sm:text-4xl font-black tracking-tight ${balance < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-300"}`}>
+                  {dataLoading ? (
+                    <span className="opacity-40 animate-pulse text-2xl">جاري الحساب...</span>
+                  ) : (
+                    <>
+                      {fmt(balance)} <span className="text-lg sm:text-xl font-bold text-slate-500 dark:text-white/50">د.ع</span>
+                    </>
+                  )}
+                </div>
+                {!dataLoading && cycleStartStr > rolloverAnchorStr && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    <span className={`px-2 py-0.5 rounded-lg border ${carryoverBalance < 0 ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300" : "bg-white/80 dark:bg-white/10 border-purple-200/70 dark:border-white/15 text-purple-800 dark:text-purple-200"}`}>
+                      مرحّل: {carryoverBalance >= 0 ? "+" : ""}{fmt(carryoverBalance)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-300">
+                      دخل: {fmt(totalIncome)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/40 text-rose-700 dark:text-rose-300">
+                      مصروف: {fmt(totalExpensesAmt)}
+                    </span>
+                  </div>
                 )}
               </div>
-              {!dataLoading && cycleStartStr > rolloverAnchorStr && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                  <span className={`px-2 py-0.5 rounded-lg border ${carryoverBalance < 0 ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300" : "bg-white/80 dark:bg-white/10 border-purple-200/70 dark:border-white/15 text-purple-800 dark:text-purple-200"}`}>
-                    مرحّل من الدورة السابقة: {carryoverBalance >= 0 ? "+" : ""}{fmt(carryoverBalance)} د.ع
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-300">
-                    دخل الدورة: {fmt(totalIncome)} د.ع
-                  </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/40 text-rose-700 dark:text-rose-300">
-                    مصاريفها: {fmt(totalExpensesAmt)} د.ع
-                  </span>
-                </div>
-              )}
-            </div>
-            
-            <div className="flex flex-col gap-2 w-full md:w-auto">
-              {dataLoading ? (
-                <div className="flex items-center gap-2 bg-white/80 dark:bg-white/10 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-slate-200 dark:border-white/20">
-                  <span className="text-slate-600 dark:text-white/70 text-xs font-black animate-pulse">جاري فحص الميزانية والالتزامات...</span>
-                </div>
-              ) : balance < 0 ? (
-                <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-500/20 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-rose-200 dark:border-rose-500/40">
-                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span className="text-rose-800 dark:text-rose-200 text-xs font-black">تجاوزت الميزانية المحددة لهذا الشهر!</span>
-                </div>
-              ) : balance >= unpaidObligations ? (
-                <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-500/20 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-emerald-200 dark:border-emerald-500/40">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="text-emerald-800 dark:text-emerald-200 text-xs font-black">الرصيد يغطي جميع الالتزامات بنجاح</span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 bg-amber-50 dark:bg-amber-500/20 backdrop-blur-md rounded-2xl px-4 py-2.5 border border-amber-200 dark:border-amber-500/40">
-                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
-                  <span className="text-amber-800 dark:text-amber-200 text-xs font-black">الرصيد لا يكفي لكل الالتزامات المعلقة</span>
-                </div>
-              )}
+              
+              <div className="flex flex-col gap-1.5 w-full md:w-auto">
+                {dataLoading ? (
+                  <div className="flex items-center gap-2 bg-white/80 dark:bg-white/10 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-slate-200 dark:border-white/20">
+                    <span className="text-slate-600 dark:text-white/70 text-xs font-black animate-pulse">جاري فحص الميزانية...</span>
+                  </div>
+                ) : balance < 0 ? (
+                  <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-rose-200 dark:border-rose-500/40">
+                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span className="text-rose-800 dark:text-rose-200 text-xs font-black">تجاوزت الميزانية المحددة لهذا الشهر!</span>
+                  </div>
+                ) : balance >= unpaidObligations ? (
+                  <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-emerald-200 dark:border-emerald-500/40">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="text-emerald-800 dark:text-emerald-200 text-xs font-black">الرصيد يغطي جميع الالتزامات بنجاح</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 bg-amber-50 dark:bg-amber-500/20 backdrop-blur-md rounded-2xl px-3.5 py-2 border border-amber-200 dark:border-amber-500/40">
+                    <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+                    <span className="text-amber-800 dark:text-amber-200 text-xs font-black">الرصيد لا يكفي لكل الالتزامات المعلقة</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-
+        ) : (
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className="w-full flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-purple-100 dark:border-zinc-800 rounded-2xl px-3.5 py-2 shadow-xs hover:border-purple-300 transition active:scale-[0.99] cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
+              <span className="text-xs font-bold text-gray-500 dark:text-gray-400">الرصيد الصافي:</span>
+              <span className={`text-sm font-black tabular-nums ${balance < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                {dataLoading ? "..." : `${fmt(balance)} د.ع`}
+              </span>
+            </div>
+            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
+              نبض {smartFinancialIntelligence.healthScore}/100
+            </span>
+          </button>
+        )}
       </div>
 
       {/* ═══════════════ الأقسام الخمسة (هيكل المنزل الجديد) ═══════════════ */}
@@ -5194,6 +5334,7 @@ setEditTrip(null);
         {(activeTab === "income" || activeTab === "bills" || activeTab === "installments" || activeTab === "debts") && !dataLoading && (
           <MoneyPulse
             income={totalIncome}
+            carryover={carryoverBalance}
             spent={totalExpensesAmt}
             unpaidBills={unpaidBillsAmt}
             unpaidInstallments={unpaidInstallmentsMonthly}
@@ -5202,13 +5343,23 @@ setEditTrip(null);
             bank={Number(wallet.bankBalance) || 0}
             cash={Number(wallet.cashBalance) || 0}
             dues={moneyDues}
+            defaultCollapsed={true}
             onOpen={tab => setActiveTab(tab as any)}
           />
         )}
 
-        {/* STATS BANNER (المتوفر والنواقص في كل صفحة) */}
+        {/* STATS BANNER (المتوفر والنواقص — مخفي في تبويبات الراتب لمنع التكرار مع ملخص الراتب) */}
         {(() => {
-          if (activeTab === "overview" || activeTab === "futurePlans" || activeTab === "familyNeeds" || activeTab === "iraqLotto") return null;
+          if (
+            activeTab === "overview" ||
+            activeTab === "futurePlans" ||
+            activeTab === "familyNeeds" ||
+            activeTab === "iraqLotto" ||
+            activeTab === "income" ||
+            activeTab === "bills" ||
+            activeTab === "installments" ||
+            activeTab === "debts"
+          ) return null;
 
           let availCard = { title: "المتوفر", count: 0, countLabel: "عنصر/قطعة", value: 0, color: "emerald", icon: "✨" };
           let shortCard = { title: "النواقص", count: 0, countLabel: "ناقص/معلق", value: 0, color: "orange", icon: "⚠️" };
@@ -5241,31 +5392,11 @@ setEditTrip(null);
             const totalAvailVal = inventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0) + carInventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0) + travelInventory.reduce((s, i) => s + ((Number(i.quantity) || 0) * (Number(i.estimatedPrice) || 0)), 0);
             availCard = { title: "إجمالي المتوفر (منزل وعائلة)", count: totalAvailQty, countLabel: "عنصر متوفر", value: totalAvailVal, color: "emerald", icon: "📦" };
             shortCard = { title: "إجمالي النواقص والاحتياجات", count: totalShortQty, countLabel: "طلب/عنصر ناقص", value: totalNeedsAmt, color: "orange", icon: "🚨" };
-          } else if (activeTab === "debts") {
-            const myDebtsCount = effectiveDebts.filter(d => d.type === "دين لي").length;
-            const onMeDebtsCount = effectiveDebts.filter(d => d.type === "دين علي").length;
-            availCard = { title: "ديون لي (عند الناس)", count: myDebtsCount, countLabel: "دين", value: totalDebtsForMe, color: "emerald", icon: "📈" };
-            shortCard = { title: "ديون علي (مطلوبة مني)", count: onMeDebtsCount, countLabel: "دين", value: totalDebtsOnMe, color: "orange", icon: "📉" };
           } else if (activeTab === "expenses") {
             const currentExps = allExpenses.filter(e => isInCycle(e.date));
             const totalExpVal = currentExps.reduce((s, e) => s + e.amount, 0);
             availCard = { title: "المتبقي من الميزانية", count: balance >= 0 ? 1 : 0, countLabel: balance >= 0 ? "فائض" : "عجز", value: balance, color: balance >= 0 ? "emerald" : "orange", icon: "💰" };
             shortCard = { title: "مصاريف الدورة الحالية", count: currentExps.length, countLabel: "مصروف", value: totalExpVal, color: "orange", icon: "💸" };
-          } else if (activeTab === "income") {
-            const currentIncomes = incomes.filter(i => isInCycle(i.date));
-            const totalIncVal = currentIncomes.reduce((s, i) => s + i.amount, 0);
-            availCard = { title: "دخل الدورة الحالية", count: currentIncomes.length, countLabel: "مصدر دخل", value: totalIncVal, color: "emerald", icon: "💵" };
-            shortCard = { title: "الميزانية المتاحة للصرف", count: 1, countLabel: "رصيد", value: balance, color: "emerald", icon: "🏦" };
-          } else if (activeTab === "installments") {
-            const activeInst = installments.filter(i => i.remainingAmount > 0);
-            const totalRemaining = activeInst.reduce((s, i) => s + i.remainingAmount, 0);
-            const monthlyTotal = activeInst.reduce((s, i) => s + i.monthlyInstallment, 0);
-            availCard = { title: "الأقساط النشطة", count: activeInst.length, countLabel: "قسط نشط", value: totalRemaining, color: "orange", icon: "💳" };
-            shortCard = { title: "إجمالي القسط الشهري", count: activeInst.length, countLabel: "شهرياً", value: monthlyTotal, color: "orange", icon: "📅" };
-          } else if (activeTab === "bills") {
-            const unpaidCount = bills.filter(b => !isBillPaidThisCycle(b)).length;
-            availCard = { title: "الفواتير المدفوعة هذا الشهر", count: bills.length - unpaidCount, countLabel: "فاتورة", value: bills.filter(b => isBillPaidThisCycle(b)).reduce((s, b) => s + b.amount, 0), color: "emerald", icon: "✅" };
-            shortCard = { title: "الفواتير المتبقية للدفع", count: unpaidCount, countLabel: "غير مدفوع", value: unpaidBillsAmt, color: "orange", icon: "🧾" };
           } else {
             return null;
           }
@@ -5497,7 +5628,7 @@ setEditTrip(null);
                   </button>
                 )}
                 {totalShortages > 0 && (
-                  <button onClick={() => setShowNeedModal(true)} className="relative z-10 w-full flex items-center justify-between bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 rounded-xl px-4 py-3 text-white text-sm font-bold transition shadow-sm">
+                  <button onClick={() => setActiveTab("needs")} className="relative z-10 w-full flex items-center justify-between bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 rounded-xl px-4 py-3 text-white text-sm font-bold transition shadow-sm">
                     <span className="flex items-center gap-2"><ShoppingCart className="w-4 h-4"/> {totalShortages} نواقص واحتياجات معلقة</span>
                     <ChevronRight className="w-5 h-5" />
                   </button>
@@ -7260,19 +7391,42 @@ setEditTrip(null);
                     </div>
 
                     {showDebtHistory === debt.id && debt.payments.length > 0 && (
-                      <div className="mt-2 rounded-xl p-2 bg-white dark:bg-zinc-800/80 max-h-32 overflow-y-auto space-y-1 border border-slate-200 dark:border-zinc-800">
+                      <div className="mt-2 rounded-xl p-2 bg-white dark:bg-zinc-800/80 max-h-48 overflow-y-auto space-y-1.5 border border-slate-200 dark:border-zinc-800">
                         <div className="text-[9px] font-bold text-gray-500 mb-0.5 px-0.5">سجل التسديدات ({debt.payments.length}):</div>
-                        {[...debt.payments].reverse().map((pay, pi) => {
+                        {[...debt.payments].map((pay, origIdx) => ({ pay, origIdx })).reverse().map(({ pay, origIdx }) => {
                           const isPayForMe = pay.type ? pay.type === "دين لي" : debt.type === "دين لي";
+                          const isOff = Boolean(pay.offBudget || !pay.expenseOrIncomeId);
                           return (
-                            <div key={pi} className="flex justify-between items-center text-[9px] bg-slate-50 dark:bg-zinc-900 rounded-lg px-2 py-1 border border-gray-100 dark:border-zinc-800 shadow-xs">
-                              <div className="flex items-center gap-1 font-bold">
-                                <span className={`px-1 py-0.2 rounded text-[7px] font-black ${isPayForMe ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400' : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400'}`}>
-                                  {isPayForMe ? 'قبض' : 'دفع'}
-                                </span>
-                                <span className="text-gray-800 dark:text-gray-200">{fmt(pay.amount)} د.ع</span>
+                            <div key={origIdx} className="text-[9px] bg-slate-50 dark:bg-zinc-900 rounded-lg px-2 py-1.5 border border-gray-100 dark:border-zinc-800 shadow-xs space-y-1">
+                              <div className="flex justify-between items-center gap-1">
+                                <div className="flex items-center gap-1 font-bold flex-wrap">
+                                  <span className={`px-1 py-0.5 rounded text-[8px] font-black ${isPayForMe ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400' : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400'}`}>
+                                    {isPayForMe ? 'قبض' : 'دفع'}
+                                  </span>
+                                  <span className="text-gray-800 dark:text-gray-200">{fmt(pay.amount)} د.ع</span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[7px] font-black ${isOff ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'}`}>
+                                    {isOff ? 'سابق / خارج الميزانية' : 'بالميزانية'}
+                                  </span>
+                                </div>
+                                <span className="text-gray-400 text-[8px] shrink-0">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
                               </div>
-                              <span className="text-gray-400 text-[8px]">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
+                              {pay.note && <div className="text-[8px] text-gray-500 dark:text-gray-400">{pay.note}</div>}
+                              {!isVirtualCake && (
+                                <div className="flex items-center justify-end gap-1 pt-0.5">
+                                  {!isOff && (
+                                    <button type="button" onClick={() => handleDetachDebtPaymentFromBudget(debt, origIdx)}
+                                      className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[8px] font-black transition"
+                                      title="إلغاء خصمها/إضافتها من رصيد الدورة مع إبقائها مسجلة كدفعة سابقة">
+                                      تحويل لتسديد سابق
+                                    </button>
+                                  )}
+                                  <button type="button" onClick={() => handleDeleteSpecificDebtPayment(debt, origIdx)}
+                                    className="p-0.5 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                                    title="حذف هذه الدفعة">
+                                    <Trash2 className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -7420,19 +7574,42 @@ setEditTrip(null);
                 
                 {/* Payment History Expandable List */}
                 {showDebtHistory === debt.id && debt.payments.length > 0 && (
-                  <div className="mt-2 rounded-xl p-2 bg-gray-50 dark:bg-zinc-800/80 max-h-32 overflow-y-auto space-y-1 border border-gray-100 dark:border-zinc-800">
+                  <div className="mt-2 rounded-xl p-2 bg-gray-50 dark:bg-zinc-800/80 max-h-48 overflow-y-auto space-y-1.5 border border-gray-100 dark:border-zinc-800">
                     <div className="text-[9px] font-bold text-gray-500 mb-0.5 px-0.5">سجل التسديدات ({debt.payments.length}):</div>
-                    {[...debt.payments].reverse().map((pay, pi) => {
+                    {[...debt.payments].map((pay, origIdx) => ({ pay, origIdx })).reverse().map(({ pay, origIdx }) => {
                       const isPayForMe = pay.type ? pay.type === "دين لي" : debt.type === "دين لي";
+                      const isOff = Boolean(pay.offBudget || !pay.expenseOrIncomeId);
                       return (
-                        <div key={pi} className="flex justify-between items-center text-[9px] bg-white dark:bg-zinc-900 rounded-lg px-2 py-1 border border-gray-100 dark:border-zinc-800 shadow-xs">
-                          <div className="flex items-center gap-1 font-bold">
-                            <span className={`px-1 py-0.2 rounded text-[7px] font-black ${isPayForMe ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400' : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400'}`}>
-                              {isPayForMe ? 'قبض' : 'دفع'}
-                            </span>
-                            <span className="text-gray-800 dark:text-gray-200">{fmt(pay.amount)} د.ع</span>
+                        <div key={origIdx} className="text-[9px] bg-white dark:bg-zinc-900 rounded-lg px-2 py-1.5 border border-gray-100 dark:border-zinc-800 shadow-xs space-y-1">
+                          <div className="flex justify-between items-center gap-1">
+                            <div className="flex items-center gap-1 font-bold flex-wrap">
+                              <span className={`px-1 py-0.5 rounded text-[8px] font-black ${isPayForMe ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400' : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400'}`}>
+                                {isPayForMe ? 'قبض' : 'دفع'}
+                              </span>
+                              <span className="text-gray-800 dark:text-gray-200">{fmt(pay.amount)} د.ع</span>
+                              <span className={`px-1.5 py-0.5 rounded text-[7px] font-black ${isOff ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'}`}>
+                                {isOff ? 'سابق / خارج الميزانية' : 'بالميزانية'}
+                              </span>
+                            </div>
+                            <span className="text-gray-400 text-[8px] shrink-0">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
                           </div>
-                          <span className="text-gray-400 text-[8px]">{new Date(pay.date).toLocaleDateString("ar-IQ")}</span>
+                          {pay.note && <div className="text-[8px] text-gray-500 dark:text-gray-400">{pay.note}</div>}
+                          {!isVirtualCake && (
+                            <div className="flex items-center justify-end gap-1 pt-0.5">
+                              {!isOff && (
+                                <button type="button" onClick={() => handleDetachDebtPaymentFromBudget(debt, origIdx)}
+                                  className="px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[8px] font-black transition"
+                                  title="إلغاء خصمها/إضافتها من رصيد الدورة مع إبقائها مسجلة كدفعة سابقة">
+                                  تحويل لتسديد سابق
+                                </button>
+                              )}
+                              <button type="button" onClick={() => handleDeleteSpecificDebtPayment(debt, origIdx)}
+                                className="p-0.5 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                                title="حذف هذه الدفعة">
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -8728,11 +8905,11 @@ setEditTrip(null);
                                     </button>
                                     <button onClick={(e) => { 
                                       e.stopPropagation(); 
-                                      const newText = window.prompt("تعديل اسم الخطوة:", step.text);
-                                      if (newText && newText.trim() !== "") {
-                                        const newDate = window.prompt("تعديل التاريخ (اختياري - YYYY-MM-DD):", step.date || "");
-                                        handleEditFuturePlanStep(plan.id, step.id, newText, newDate || undefined);
-                                      }
+                                      showPrompt("تعديل اسم الخطوة", (newText) => {
+                                        if (newText && newText.trim() !== "") {
+                                          handleEditFuturePlanStep(plan.id, step.id, newText.trim(), step.date || undefined);
+                                        }
+                                      }, step.text, "اسم الخطوة...");
                                     }} className="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-md transition">
                                       <Edit2 className="w-3.5 h-3.5" />
                                     </button>
@@ -12344,6 +12521,13 @@ setEditInventory(null); }} className="p-2 bg-gray-100 dark:bg-zinc-800 rounded-f
                 {isAdvancedDebt ? (
                   <div className="space-y-3 animate-in fade-in duration-300">
                     <div>
+                      <label className="block text-xs font-bold text-gray-500 mb-1.5">نوع الدين</label>
+                      <select name="type" defaultValue={editDebt?.type || "دين علي"} className="w-full bg-gray-50 dark:bg-zinc-800 border-none rounded-2xl px-4 py-3 text-sm font-bold text-gray-800 dark:text-white focus:ring-2 focus:ring-indigo-500/50 outline-none transition appearance-none cursor-pointer">
+                        <option value="دين علي">دين عليّ (مطلوب)</option>
+                        <option value="دين لي">دين لي (يطلب)</option>
+                      </select>
+                    </div>
+                    <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1.5">المقدمة (دفعة أولى إن وجدت)</label>
                       <input autoComplete="off" name="downPayment" type="number" defaultValue={editDebt?.downPayment} placeholder="0" 
                         className="w-full bg-gray-50 dark:bg-zinc-800 border-none rounded-2xl px-4 py-3 text-sm font-bold text-gray-800 dark:text-white focus:ring-2 focus:ring-indigo-500/50 outline-none transition" />
@@ -12396,9 +12580,110 @@ setEditInventory(null); }} className="p-2 bg-gray-100 dark:bg-zinc-800 rounded-f
                     </div>
                   </div>
                 )}
+
+                <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={debtOffBudget}
+                    onChange={(e) => setDebtOffBudget(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded accent-amber-600 shrink-0"
+                  />
+                  <div>
+                    <div className="text-xs font-black text-amber-900 dark:text-amber-200">دين سابق / خارج ميزانية الدورة</div>
+                    <div className="text-[10px] font-bold text-amber-700/80 dark:text-amber-300/80 mt-0.5">
+                      عند تفعيله يُسجل الدين للمتابعة فقط دون إضافته لدخل أو مصاريف الدورة الحالية.
+                    </div>
+                  </div>
+                </label>
+
                 <button type="submit" className="w-full bg-indigo-500 text-white font-black py-3.5 rounded-2xl shadow-lg shadow-indigo-500/25 active:scale-[0.98] transition">
                   حفظ
                 </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* DEBT PAYMENT MODAL (supports off-budget / historical payments) */}
+        {debtPayModal && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <div className="bg-white dark:bg-zinc-900 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 border border-gray-100 dark:border-zinc-800">
+              <div className="p-4 border-b border-gray-100 dark:border-zinc-800 flex justify-between items-center bg-gray-50/60 dark:bg-zinc-800/50">
+                <h3 className="font-black text-gray-900 dark:text-white text-base">{debtPayModal.title}</h3>
+                <button type="button" onClick={() => setDebtPayModal(null)} className="p-2 bg-white dark:bg-zinc-800 rounded-full text-gray-400 hover:text-gray-600 transition shadow-sm">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleConfirmDebtPayment} className="p-5 space-y-3.5">
+                <p className="text-xs font-bold text-gray-500 dark:text-gray-300 leading-relaxed">{debtPayModal.message}</p>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">المبلغ (د.ع)</label>
+                  <input
+                    type="number"
+                    required
+                    autoFocus
+                    min={1}
+                    value={debtPayModal.amount}
+                    onChange={(e) => setDebtPayModal({ ...debtPayModal, amount: e.target.value })}
+                    placeholder="أدخل المبلغ..."
+                    className="w-full bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-2xl px-4 py-3 text-base font-black text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">تاريخ الدفعة</label>
+                    <input
+                      type="date"
+                      value={debtPayModal.date}
+                      onChange={(e) => setDebtPayModal({ ...debtPayModal, date: e.target.value })}
+                      className="w-full bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-2xl px-3 py-2.5 text-xs font-bold text-gray-800 dark:text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">ملاحظة (اختياري)</label>
+                    <input
+                      type="text"
+                      value={debtPayModal.note}
+                      onChange={(e) => setDebtPayModal({ ...debtPayModal, note: e.target.value })}
+                      placeholder="مثلاً: دفع سابق"
+                      className="w-full bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-2xl px-3 py-2.5 text-xs font-bold text-gray-800 dark:text-white outline-none"
+                    />
+                  </div>
+                </div>
+
+                <label className={`flex items-start gap-2.5 p-3 rounded-2xl border cursor-pointer transition ${
+                  debtPayModal.offBudget
+                    ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700"
+                    : "bg-gray-50 dark:bg-zinc-800/60 border-gray-200 dark:border-zinc-700"
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={debtPayModal.offBudget}
+                    onChange={(e) => setDebtPayModal({ ...debtPayModal, offBudget: e.target.checked })}
+                    className="mt-0.5 w-4 h-4 rounded accent-amber-600 shrink-0"
+                  />
+                  <div>
+                    <div className="text-xs font-black text-gray-900 dark:text-white">
+                      تسديد سابق / خارج ميزانية الدورة (لا يؤثر على الرصيد)
+                    </div>
+                    <div className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
+                      فعّل هذا الخيار إذا كنت قد دفعت/قبضت المبلغ سابقاً أو من خارج ميزانية الدورة الحالية حتى لا يُخصم من الرصيد الصافي ولا تحتاج لتعويضه بدخل وهمي.
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex gap-2.5 pt-1">
+                  <button type="button" onClick={() => setDebtPayModal(null)} className="flex-1 py-3 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 rounded-2xl text-xs font-black transition">
+                    إلغاء
+                  </button>
+                  <button type="submit" className={`flex-1 py-3 text-white rounded-2xl text-xs font-black shadow-lg active:scale-95 transition ${
+                    debtPayModal.direction === "دين لي" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"
+                  }`}>
+                    {debtPayModal.offBudget ? "تسجيل كدفعة سابقة ✅" : "تأكيد التسديد ✅"}
+                  </button>
+                </div>
               </form>
             </div>
           </div>

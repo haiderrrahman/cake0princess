@@ -702,9 +702,9 @@ function AdminHubContent() {
       }
 
       const orderRef = doc(db, "external_orders", orderId);
-      await updateDoc(orderRef, { status: newStatus, isDebtSettled: false, paidAmount: 0 });
+      await updateDoc(orderRef, { status: newStatus, isDebtSettled: false, paidAmount: 0, deliveredAt: null });
       // Optimistic update
-      setExternalOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus, isDebtSettled: false, paidAmount: 0 } : o));
+      setExternalOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus, isDebtSettled: false, paidAmount: 0, deliveredAt: null } : o));
       toast.success("تم تحديث حالة طلب السوشيال ميديا");
     } catch (error) {
       console.error(error);
@@ -765,7 +765,8 @@ function AdminHubContent() {
       await updateDoc(doc(db, collectionName, orderId), { 
         status: "delivered", 
         paidAmount: finalPaidAmount,
-        isDebtSettled: isSettled
+        isDebtSettled: isSettled,
+        deliveredAt: serverTimestamp(),
       });
 
       if (settleDestination === "salary_debt") {
@@ -794,10 +795,11 @@ function AdminHubContent() {
       }
 
       // Optimistic update
+      const deliveredAtNow = new Date().toISOString();
       if (settleOrderType === "external") {
-        setExternalOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: "delivered", paidAmount: finalPaidAmount, isDebtSettled: isSettled } : o));
+        setExternalOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: "delivered", paidAmount: finalPaidAmount, isDebtSettled: isSettled, deliveredAt: deliveredAtNow } : o));
       } else {
-        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: "delivered", paidAmount: finalPaidAmount, isDebtSettled: isSettled } : o));
+        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: "delivered", paidAmount: finalPaidAmount, isDebtSettled: isSettled, deliveredAt: deliveredAtNow } : o));
       }
       toast.success("تم تأكيد التسليم وتحديث الحساب");
       setSettleOrder(null);
@@ -1143,8 +1145,22 @@ function AdminHubContent() {
     const createdA = parseDateMs(a.createdAt, parseDateMs(a.deliveryDate, 0));
     const createdB = parseDateMs(b.createdAt, parseDateMs(b.deliveryDate, 0));
 
-    // الترتيب الافتراضي: الأحدث بالبداية والأقدم بالأخير
+    const isDeliveredA = a.status === 'delivered' || a.status === 'completed';
+    const isDeliveredB = b.status === 'delivered' || b.status === 'completed';
+    const isCancelledA = a.status === 'cancelled';
+    const isCancelledB = b.status === 'cancelled';
+
+    // الترتيب الافتراضي: غير المسلّم يبقى بالأعلى، وبمجرد التسليم ينزل حسب ترتيب تسليمه (الأحدث بالبداية والأقدم بالأخير)
     if (extSort === "newest") {
+      const rankA = isCancelledA ? 2 : isDeliveredA ? 1 : 0;
+      const rankB = isCancelledB ? 2 : isDeliveredB ? 1 : 0;
+      if (rankA !== rankB) return rankA - rankB;
+
+      if (rankA === 1) {
+        const delA = parseDateMs(a.deliveredAt, parseDateMs(a.deliveryDate, createdA));
+        const delB = parseDateMs(b.deliveredAt, parseDateMs(b.deliveryDate, createdB));
+        return delB - delA;
+      }
       return createdB - createdA;
     }
     if (extSort === "oldest") {
@@ -1157,10 +1173,6 @@ function AdminHubContent() {
     if (isBlacklistedA && !isBlacklistedB) return 1;
     if (!isBlacklistedA && isBlacklistedB) return -1;
 
-    const isDeliveredA = a.status === 'delivered' || a.status === 'completed';
-    const isDeliveredB = b.status === 'delivered' || b.status === 'completed';
-    const isCancelledA = a.status === 'cancelled';
-    const isCancelledB = b.status === 'cancelled';
     const isFinishedA = isDeliveredA || isCancelledA;
     const isFinishedB = isDeliveredB || isCancelledB;
 
@@ -1824,7 +1836,7 @@ function AdminHubContent() {
                         onChange={e => setExtSort(e.target.value as any)}
                         className="w-full appearance-none bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-none pr-9 text-gray-700 dark:text-gray-300 transition cursor-pointer"
                       >
-                        <option value="newest">💡 الأحدث إضافة أولاً</option>
+                        <option value="newest">💡 غير المسلّم أولاً، ثم المسلّم (الأحدث ← الأقدم)</option>
                         <option value="oldest">⏳ الأقدم إضافة أولاً</option>
                         <option value="delivery_asc">📅 تاريخ التسليم (الأقرب)</option>
                         <option value="delivery_desc">📆 تاريخ التسليم (الأبعد)</option>
