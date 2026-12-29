@@ -164,11 +164,10 @@ export default function TheatricalSocialAlert() {
   const [isDelivering, setIsDelivering] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Settlement step (مطابق تماماً لآلية التسليم في غرفة العمليات: صندوق الكيك أو تسديد دين الراتب + حالة الدفع)
-  const [showSettleForm, setShowSettleForm] = useState(false);
+  // Settlement options visible immediately inside the theatrical alert (مطابق للتسليم داخل السوشيال)
   const [settleDebtType, setSettleDebtType] = useState<"none" | "customer_owes" | "we_owe">("none");
   const [settleRemainingAmount, setSettleRemainingAmount] = useState("");
-  const [settleDestination, setSettleDestination] = useState<"cake" | "salary_debt">("cake");
+  const [settleDestination, setSettleDestination] = useState<"cake_funds" | "salary_debt">("cake_funds");
   const [settleSalaryAmount, setSettleSalaryAmount] = useState("");
 
   const lastChimedKeyRef = useRef<string>("");
@@ -263,11 +262,10 @@ export default function TheatricalSocialAlert() {
 
   // إعادة ضبط نموذج التسوية عند تغير الطلب المعروض
   useEffect(() => {
-    setShowSettleForm(false);
     setSettleDebtType("none");
     setSettleRemainingAmount("");
-    setSettleDestination("cake");
-    setSettleSalaryAmount("");
+    setSettleDestination("cake_funds");
+    setSettleSalaryAmount(activeAlert ? String(activeAlert.price || "") : "");
   }, [activeAlert?.id]);
 
   // تشغيل النغمة المسرحية عند ظهور إشعار جديد بوقته
@@ -353,11 +351,11 @@ export default function TheatricalSocialAlert() {
 
       if (settleDestination === "salary_debt") {
         const refName = activeAlert.customerName || activeAlert.id;
-        // مطابق تماماً لـ hub/page.tsx
+        // مطابق تماماً لـ hub/page.tsx (حتى يعمل التراجع عن التسليم بنفس الوصف)
         await addDoc(collection(db, "expenses"), {
           amount: -salaryAmt,
           category: "تسديد دين",
-          description: `تسديد جزء من الدين المستحق (طلب ${activeAlert.source === "external" ? "سوشيال" : "تطبيق"} ${refName})`,
+          description: `تسديد جزء من الدين المستحق (طلب سوشيال ${refName})`,
           month: new Date().getMonth() + 1,
           createdAt: serverTimestamp(),
           isDebt: true,
@@ -365,7 +363,7 @@ export default function TheatricalSocialAlert() {
         await addDoc(collection(db, "expenses"), {
           amount: salaryAmt,
           category: "تسديد دين",
-          description: `تسديد جزء من الدين المستحق (طلب ${activeAlert.source === "external" ? "سوشيال" : "تطبيق"} ${refName})`,
+          description: `تسديد جزء من الدين المستحق (طلب سوشيال ${refName})`,
           month: new Date().getMonth() + 1,
           createdAt: serverTimestamp(),
           isDebt: false,
@@ -375,8 +373,8 @@ export default function TheatricalSocialAlert() {
       if (!muted) theatricalAudio.playSuccessChime();
       toast.success(
         settleDestination === "salary_debt"
-          ? `تم التسليم وتسديد ${salaryAmt.toLocaleString()} د.ع من دين الراتب ✅`
-          : `تم تسليم طلب ${activeAlert.customerName} وتوثيقه في صندوق الكيك ✅`
+          ? `تم التسليم وتحويل ${salaryAmt.toLocaleString()} د.ع إلى أموال الراتب (تسديد ديون الراتب) ✅`
+          : `تم تسليم طلب ${activeAlert.customerName} إلى أموال الكيك ✅`
       );
       handleDismiss();
     } catch (err) {
@@ -504,221 +502,200 @@ export default function TheatricalSocialAlert() {
           </span>
         </div>
 
-        {/* المحتوى: إما تفاصيل الطلب أو نموذج التسوية (صندوق الكيك / دين الراتب) */}
-        <div className="relative z-10 overflow-y-auto flex-1 mb-4">
-          {showSettleForm ? (
-            <form id="theatrical-settle-form" onSubmit={handleConfirmSettlement} className="space-y-3 bg-slate-800/60 p-4 rounded-2xl border border-emerald-500/40 text-xs">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-700/70">
-                <span className="font-black text-emerald-300 text-sm flex items-center gap-1.5">
-                  <Wallet className="w-4 h-4" /> تأكيد التسليم والمحاسبة
-                </span>
-                <span className="font-black text-white">السعر: {activeAlert.price.toLocaleString()} د.ع</span>
-              </div>
-
-              {/* 1. حالة استلام المبلغ */}
-              <div className="space-y-1.5">
-                <label className="block font-black text-slate-300">حالة استلام المبلغ:</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { k: "none" as const, l: "استلام كامل" },
-                    { k: "customer_owes" as const, l: "نطلبه باقي" },
-                    { k: "we_owe" as const, l: "دفع أكثر" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.k}
-                      type="button"
-                      onClick={() => {
-                        setSettleDebtType(opt.k);
-                        if (opt.k === "none") setSettleRemainingAmount("");
-                      }}
-                      className={`py-2 px-2 rounded-xl font-black text-[11px] border transition ${
-                        settleDebtType === opt.k
-                          ? "bg-emerald-500 text-white border-emerald-400"
-                          : "bg-slate-900/70 text-slate-300 border-slate-700"
-                      }`}
-                    >
-                      {opt.l}
-                    </button>
-                  ))}
-                </div>
-                {settleDebtType !== "none" && (
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    value={settleRemainingAmount}
-                    onChange={(e) => setSettleRemainingAmount(e.target.value)}
-                    placeholder={settleDebtType === "customer_owes" ? "المبلغ المتبقي بذمة الزبون (د.ع)" : "المبلغ الزائد بذمتنا للزبون (د.ع)"}
-                    className="w-full mt-1.5 bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-400"
-                  />
-                )}
-              </div>
-
-              {/* 2. وجهة المبلغ: صندوق الكيك أم تسديد دين الراتب */}
-              <div className="space-y-1.5 pt-1">
-                <label className="block font-black text-slate-300">وجهة المبلغ المستلم:</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSettleDestination("cake")}
-                    className={`py-2.5 px-3 rounded-xl font-black text-xs border transition ${
-                      settleDestination === "cake"
-                        ? "bg-pink-600 text-white border-pink-400 shadow-md"
-                        : "bg-slate-900/70 text-slate-300 border-slate-700"
-                    }`}
-                  >
-                    🎂 صندوق الكيك
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettleDestination("salary_debt");
-                      if (!settleSalaryAmount) setSettleSalaryAmount(String(activeAlert.price));
-                    }}
-                    className={`py-2.5 px-3 rounded-xl font-black text-xs border transition ${
-                      settleDestination === "salary_debt"
-                        ? "bg-amber-500 text-slate-950 border-amber-300 shadow-md"
-                        : "bg-slate-900/70 text-slate-300 border-slate-700"
-                    }`}
-                  >
-                    💼 تسديد دين الراتب
-                  </button>
-                </div>
-                {settleDestination === "salary_debt" && (
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    value={settleSalaryAmount}
-                    onChange={(e) => setSettleSalaryAmount(e.target.value)}
-                    placeholder="المبلغ المحوّل لتسديد دين الراتب (د.ع)"
-                    className="w-full mt-1.5 bg-slate-900 border border-amber-500/60 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-amber-400"
-                  />
-                )}
-              </div>
-            </form>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5 bg-slate-800/45 p-3.5 rounded-2xl border border-slate-700/60 text-xs">
-              <div className="flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
-                <span className="flex items-center gap-1 text-slate-400 font-bold">
-                  <Coins className="w-3.5 h-3.5 text-amber-400" /> السعر:
-                </span>
-                <span className="font-black text-white">{activeAlert.price.toLocaleString()} د.ع</span>
-              </div>
-
-              <div className="flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
-                <span className="flex items-center gap-1 text-slate-400 font-bold">
-                  <ShoppingBag className="w-3.5 h-3.5 text-teal-400" /> الواصل:
-                </span>
-                <span className={`font-black ${remaining > 0 ? "text-rose-400" : "text-emerald-400"}`}>
-                  {activeAlert.paidAmount.toLocaleString()}
-                  {remaining > 0 && <span className="text-[10px] text-rose-300 mr-1">(باقي {remaining.toLocaleString()})</span>}
-                </span>
-              </div>
-
-              {activeAlert.customerPhone && (
-                <div className="col-span-2 flex items-center justify-between p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
-                  <div className="flex items-center gap-2 text-slate-200 font-bold">
-                    <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span className="font-mono text-white text-xs sm:text-sm" dir="ltr">{activeAlert.customerPhone}</span>
-                  </div>
-                  <a
-                    href={`https://wa.me/${activeAlert.customerPhone.replace(/[^0-9]/g, "")}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center gap-1 shadow-sm transition"
-                  >
-                    <span>واتساب</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-              )}
-
-              {activeAlert.address && (
-                <div className="col-span-2 flex items-start gap-2 text-slate-200 p-2.5 bg-slate-900/70 rounded-xl border border-slate-700/40">
-                  <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span className="font-bold text-xs leading-snug">{activeAlert.address}</span>
-                </div>
-              )}
-
-              {activeAlert.notes && (
-                <div className="col-span-2 p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl">
-                  <span className="text-amber-300 font-black text-[11px] block mb-0.5">ملاحظات:</span>
-                  <p className="text-xs text-slate-200 font-bold leading-relaxed">{activeAlert.notes}</p>
-                </div>
-              )}
-
-              {activeAlert.image && (
-                <div className="col-span-2 flex items-center gap-3 p-2 bg-slate-900/80 rounded-xl border border-slate-700/40">
-                  <img
-                    src={activeAlert.image}
-                    alt="صورة الكيكة"
-                    className="w-16 h-16 rounded-xl object-cover border border-emerald-500/40 shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <span className="text-xs font-black text-emerald-400 block">صورة الطلب المرفقة</span>
-                    <span className="text-[10px] text-slate-400">موثقة وجاهزة للمطابقة قبل التسليم</span>
-                  </div>
-                </div>
-              )}
+        {/* التفاصيل + خيارات التسليم الفورية (أموال الكيك أو أموال الراتب) */}
+        <div className="relative z-10 overflow-y-auto flex-1 mb-4 space-y-3">
+          <div className="grid grid-cols-2 gap-2 bg-slate-800/45 p-3 rounded-2xl border border-slate-700/60 text-xs">
+            <div className="flex items-center justify-between p-2 bg-slate-900/70 rounded-xl border border-slate-700/40">
+              <span className="flex items-center gap-1 text-slate-400 font-bold">
+                <Coins className="w-3.5 h-3.5 text-amber-400" /> السعر:
+              </span>
+              <span className="font-black text-white">{activeAlert.price.toLocaleString()} د.ع</span>
             </div>
-          )}
+
+            <div className="flex items-center justify-between p-2 bg-slate-900/70 rounded-xl border border-slate-700/40">
+              <span className="flex items-center gap-1 text-slate-400 font-bold">
+                <ShoppingBag className="w-3.5 h-3.5 text-teal-400" /> الواصل:
+              </span>
+              <span className={`font-black ${remaining > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                {activeAlert.paidAmount.toLocaleString()}
+                {remaining > 0 && <span className="text-[10px] text-rose-300 mr-1">(باقي {remaining.toLocaleString()})</span>}
+              </span>
+            </div>
+
+            {activeAlert.customerPhone && (
+              <div className="col-span-2 flex items-center justify-between p-2 bg-slate-900/70 rounded-xl border border-slate-700/40">
+                <div className="flex items-center gap-2 text-slate-200 font-bold">
+                  <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="font-mono text-white text-xs sm:text-sm" dir="ltr">{activeAlert.customerPhone}</span>
+                </div>
+                <a
+                  href={`https://wa.me/${activeAlert.customerPhone.replace(/[^0-9]/g, "")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white px-3 py-1 rounded-lg text-[11px] font-black flex items-center gap-1 shadow-sm transition"
+                >
+                  <span>واتساب</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+
+            {activeAlert.address && (
+              <div className="col-span-2 flex items-start gap-2 text-slate-200 p-2 bg-slate-900/70 rounded-xl border border-slate-700/40">
+                <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span className="font-bold text-xs leading-snug">{activeAlert.address}</span>
+              </div>
+            )}
+
+            {activeAlert.notes && (
+              <div className="col-span-2 p-2 bg-amber-500/10 border border-amber-500/25 rounded-xl">
+                <span className="text-amber-300 font-black text-[11px] block mb-0.5">ملاحظات:</span>
+                <p className="text-xs text-slate-200 font-bold leading-relaxed">{activeAlert.notes}</p>
+              </div>
+            )}
+
+            {activeAlert.image && (
+              <div className="col-span-2 flex items-center gap-3 p-2 bg-slate-900/80 rounded-xl border border-slate-700/40">
+                <img
+                  src={activeAlert.image}
+                  alt="صورة الكيكة"
+                  className="w-14 h-14 rounded-xl object-cover border border-emerald-500/40 shrink-0"
+                />
+                <div className="min-w-0">
+                  <span className="text-xs font-black text-emerald-400 block">صورة الطلب المرفقة</span>
+                  <span className="text-[10px] text-slate-400">موثقة وجاهزة للمطابقة قبل التسليم</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* خيارات التسليم المباشرة: أموال الكيك أو أموال الراتب + حالة المبلغ */}
+          <form id="theatrical-settle-form" onSubmit={handleConfirmSettlement} className="space-y-2.5 bg-slate-800/65 p-3.5 rounded-2xl border border-emerald-500/40 text-xs">
+            <div className="font-black text-emerald-300 flex items-center gap-1.5">
+              <Wallet className="w-4 h-4" />
+              <span>أين سيذهب مبلغ التسليم؟</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSettleDestination("cake_funds")}
+                className={`py-2.5 px-3 rounded-xl font-black text-xs border-2 transition cursor-pointer ${
+                  settleDestination === "cake_funds"
+                    ? "bg-pink-600 text-white border-pink-400 shadow-md shadow-pink-500/25"
+                    : "bg-slate-900/80 text-slate-300 border-slate-700 hover:border-slate-500"
+                }`}
+              >
+                🎂 أموال الكيك
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettleDestination("salary_debt");
+                  if (!settleSalaryAmount) setSettleSalaryAmount(String(activeAlert.price));
+                }}
+                className={`py-2.5 px-3 rounded-xl font-black text-xs border-2 transition cursor-pointer ${
+                  settleDestination === "salary_debt"
+                    ? "bg-amber-500 text-slate-950 border-amber-300 shadow-md shadow-amber-500/25"
+                    : "bg-slate-900/80 text-slate-300 border-slate-700 hover:border-slate-500"
+                }`}
+              >
+                💼 أموال الراتب (تسديد دين)
+              </button>
+            </div>
+
+            {settleDestination === "salary_debt" && (
+              <input
+                type="number"
+                required
+                min={1}
+                value={settleSalaryAmount}
+                onChange={(e) => setSettleSalaryAmount(e.target.value)}
+                placeholder="المبلغ المسدد لديون الراتب (د.ع)"
+                className="w-full bg-slate-900 border border-amber-400/70 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-amber-300"
+              />
+            )}
+
+            <div className="grid grid-cols-3 gap-1.5 pt-1">
+              {[
+                { k: "none" as const, l: "استلام كامل" },
+                { k: "customer_owes" as const, l: "نطلبه باقي" },
+                { k: "we_owe" as const, l: "دفع أكثر" },
+              ].map((opt) => (
+                <button
+                  key={opt.k}
+                  type="button"
+                  onClick={() => {
+                    setSettleDebtType(opt.k);
+                    if (opt.k === "none") setSettleRemainingAmount("");
+                  }}
+                  className={`py-1.5 px-2 rounded-xl font-black text-[11px] border transition cursor-pointer ${
+                    settleDebtType === opt.k
+                      ? "bg-emerald-500 text-white border-emerald-400"
+                      : "bg-slate-900/70 text-slate-300 border-slate-700"
+                  }`}
+                >
+                  {opt.l}
+                </button>
+              ))}
+            </div>
+
+            {settleDebtType !== "none" && (
+              <input
+                type="number"
+                required
+                min={1}
+                value={settleRemainingAmount}
+                onChange={(e) => setSettleRemainingAmount(e.target.value)}
+                placeholder={settleDebtType === "customer_owes" ? "المبلغ المتبقي بذمة الزبون (د.ع)" : "المبلغ الزائد بذمتنا للزبون (د.ع)"}
+                className="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-400"
+              />
+            )}
+          </form>
         </div>
 
         {/* أزرار الإجراء المسرحي */}
         <div className="relative z-10 flex flex-col sm:flex-row items-center gap-2 flex-shrink-0 pt-2 border-t border-slate-800">
-          {showSettleForm ? (
-            <>
-              <button
-                type="submit"
-                form="theatrical-settle-form"
-                disabled={isDelivering}
-                className="w-full sm:flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 active:scale-95 transition"
-              >
-                <CheckCircle2 className="w-5 h-5" />
-                <span>{isDelivering ? "جاري التوثيق..." : "حفظ وتأكيد التسليم ✅"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSettleForm(false)}
-                className="w-full sm:w-auto py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-black text-xs border border-slate-700 transition"
-              >
-                رجوع للتفاصيل
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowSettleForm(true)}
-                className="w-full sm:flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 active:scale-95 transition"
-              >
-                <CheckCircle2 className="w-5 h-5" />
-                <span>تسليم الطلب (كيك / راتب) ✅</span>
-              </button>
+          <button
+            type="submit"
+            form="theatrical-settle-form"
+            disabled={isDelivering}
+            className={`w-full sm:flex-1 py-3 px-4 rounded-2xl text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition cursor-pointer ${
+              settleDestination === "salary_debt"
+                ? "bg-gradient-to-r from-amber-500 to-orange-600 shadow-amber-500/30"
+                : "bg-gradient-to-r from-emerald-500 to-teal-600 shadow-emerald-500/30"
+            }`}
+          >
+            <CheckCircle2 className="w-5 h-5" />
+            <span>
+              {isDelivering
+                ? "جاري التوثيق..."
+                : settleDestination === "salary_debt"
+                ? "تأكيد التسليم ← أموال الراتب ✅"
+                : "تأكيد التسليم ← أموال الكيك ✅"}
+            </span>
+          </button>
 
-              <div className="w-full sm:w-auto flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSnooze30}
-                  className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-black text-xs flex items-center justify-center gap-1.5 border border-amber-500/35 active:scale-95 transition"
-                >
-                  <AlarmClock className="w-4 h-4 text-amber-400" />
-                  <span>تأجيل 30د</span>
-                </button>
+          <div className="w-full sm:w-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSnooze30}
+              className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-black text-xs flex items-center justify-center gap-1.5 border border-amber-500/35 active:scale-95 transition"
+            >
+              <AlarmClock className="w-4 h-4 text-amber-400" />
+              <span>تأجيل 30د</span>
+            </button>
 
-                <button
-                  type="button"
-                  onClick={handleOpenInHub}
-                  className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-black text-xs flex items-center justify-center gap-1.5 border border-slate-700 active:scale-95 transition"
-                >
-                  <Eye className="w-4 h-4 text-emerald-400" />
-                  <span>غرفة العمليات</span>
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </>
-          )}
+            <button
+              type="button"
+              onClick={handleOpenInHub}
+              className="flex-1 sm:flex-none py-3 px-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-black text-xs flex items-center justify-center gap-1.5 border border-slate-700 active:scale-95 transition"
+            >
+              <Eye className="w-4 h-4 text-emerald-400" />
+              <span>غرفة العمليات</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
