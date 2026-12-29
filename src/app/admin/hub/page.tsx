@@ -1150,11 +1150,19 @@ function AdminHubContent() {
     const isCancelledA = a.status === 'cancelled';
     const isCancelledB = b.status === 'cancelled';
 
-    // الترتيب الافتراضي: غير المسلّم يبقى بالأعلى، وبمجرد التسليم ينزل حسب ترتيب تسليمه (الأحدث بالبداية والأقدم بالأخير)
+    // الترتيب الافتراضي: قيد التحضير بالأعلى حسب الأقرب تسليماً (اليوم ثم باجر...)، ثم المسلّم حسب الأحدث تسليماً
     if (extSort === "newest") {
       const rankA = isCancelledA ? 2 : isDeliveredA ? 1 : 0;
       const rankB = isCancelledB ? 2 : isDeliveredB ? 1 : 0;
       if (rankA !== rankB) return rankA - rankB;
+
+      if (rankA === 0) {
+        const FAR = 8640000000000000;
+        const dA = parseDateMs(a.deliveryDate, FAR);
+        const dB = parseDateMs(b.deliveryDate, FAR);
+        if (dA !== dB) return dA - dB;
+        return createdB - createdA;
+      }
 
       if (rankA === 1) {
         const delA = parseDateMs(a.deliveredAt, parseDateMs(a.deliveryDate, createdA));
@@ -1836,7 +1844,7 @@ function AdminHubContent() {
                         onChange={e => setExtSort(e.target.value as any)}
                         className="w-full appearance-none bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs font-bold focus:border-emerald-500 focus:outline-none pr-9 text-gray-700 dark:text-gray-300 transition cursor-pointer"
                       >
-                        <option value="newest">💡 غير المسلّم أولاً، ثم المسلّم (الأحدث ← الأقدم)</option>
+                        <option value="newest">💡 قيد التحضير (الأقرب تسليماً) ← ثم المسلّم (الأحدث)</option>
                         <option value="oldest">⏳ الأقدم إضافة أولاً</option>
                         <option value="delivery_asc">📅 تاريخ التسليم (الأقرب)</option>
                         <option value="delivery_desc">📆 تاريخ التسليم (الأبعد)</option>

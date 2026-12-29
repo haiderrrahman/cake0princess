@@ -1,14 +1,20 @@
-// Client-side AI Scanner for Sonar, Prescriptions, Medications, and Medical Reports using Google Gemini Vision
+// Client-side AI Medical Scanner & Smart Health Advisor using Google Gemini Vision
+import type {
+  FamilyHealthRecord,
+  HealthLabValue,
+  HealthRecordType,
+  HealthVitaminRecommendation,
+} from "@/app/admin/home-finance/familyTypes";
 
 const CANDIDATE_MODELS = [
-  "gemini-3.5-flash",
-  "gemini-3.1-flash-lite",
-  "gemini-3.8-flash"
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-2.5-flash-lite",
 ];
 
 export interface ScannedHealthData {
   title: string;
-  type: "sonar" | "medication" | "lab" | "report" | "other";
+  type: HealthRecordType;
   typeNameArabic: string;
   suggestedMember?: string;
   doctorOrClinic?: string;
@@ -23,21 +29,54 @@ export interface ScannedHealthData {
     duration?: string;
     notes?: string;
   }[];
+  symptoms?: string[];
+  diseases?: string[];
+  labValues?: HealthLabValue[];
+  recommendedVitamins?: HealthVitaminRecommendation[];
+  smartAdvice?: string[];
   notes?: string;
+}
+
+export interface MemberHealthAIProfile {
+  summary: string;
+  recommendedVitamins: HealthVitaminRecommendation[];
+  smartAdvice: string[];
+  warnings: string[];
+  analyzedAt: string;
+}
+
+function getGeminiKey(): string {
+  const apiKey =
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    "";
+  if (!apiKey) {
+    throw new Error("مفتاح الذكاء الاصطناعي (NEXT_PUBLIC_GEMINI_API_KEY) غير مهيأ");
+  }
+  return apiKey;
+}
+
+function parseJsonResponse<T>(rawText: string): T {
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith("```json")) {
+    cleaned = cleaned.replace(/^```json\s*/, "").replace(/\s*```$/, "");
+  } else if (cleaned.startsWith("```")) {
+    cleaned = cleaned.replace(/^```\s*/, "").replace(/\s*```$/, "");
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) return JSON.parse(jsonMatch[0]) as T;
+    throw new Error("لم يتمكن الذكاء الاصطناعي من إرجاع بيانات صالحة");
+  }
 }
 
 export async function scanHealthRecordWithGemini(
   base64DataUrls: string | string[],
   onProgress?: (status: string) => void
 ): Promise<ScannedHealthData> {
-  const apiKey =
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
-    process.env.GEMINI_API_KEY;
-
-  if (!apiKey) {
-    throw new Error("مفتاح الذكاء الاصطناعي (NEXT_PUBLIC_GEMINI_API_KEY) غير مهيأ");
-  }
-
+  const apiKey = getGeminiKey();
   const urls = Array.isArray(base64DataUrls) ? base64DataUrls : [base64DataUrls];
   if (urls.length === 0) {
     throw new Error("لم يتم تمرير أي صورة طبية للفحص");
@@ -63,137 +102,187 @@ export async function scanHealthRecordWithGemini(
     return {
       inline_data: {
         mime_type: mimeType,
-        data: base64
-      }
+        data: base64,
+      },
     };
   });
 
-  onProgress?.("جاري قراءة وتحليل السونار أو العلاج بالذكاء الاصطناعي 🧠⚡...");
+  onProgress?.("جاري قراءة التحليل / الوصفة / السونار / الأشعة وتوليد النصائح والفيتامينات 🧠🩺...");
 
-  const systemPrompt = `أنت طبيب ومساعد ذكي خبير متخصص في قراءة وتحليل المستندات والصور الطبية (تقارير وصور السونار، راشيتات ووصفات الأطباء، علب الأدوية، التحاليل المختبرية، والتقارير الطبية) باللغة العربية والإنجليزية والعراقية بدقة فائقة.
+  const systemPrompt = `أنت طبيب ومستشار صحي ذكي خبير بقراءة المستندات والصور الطبية (التحاليل المختبرية، الوصفات العلاجية، السونار، الأشعة X-Ray/MRI/CT، علب الأدوية، تقارير الأمراض والأعراض) بالعربية والإنجليزية والعراقية.
 
-قم بقراءة المستند أو الصورة المرفقة واستخراج كامل البيانات الطبية بدقة، وأعد النتيجة بصيغة كائن JSON فقط بدون نصوص تمهيدية:
+استخرج البيانات الطبية بدقة، واقترح فيتامينات ومكملات ونصائح صحية ذكية بناءً على ما يظهر في المستند، وأعد كائن JSON نقي فقط بدون أي نص إضافي:
 {
-  "title": "عنوان واضح ومختصر للسجل (مثال: تقرير سونار بطن وحوض، راشيتة علاج التهاب صدرية، فحص دم شامل CBC، علاج سكر وضغط)",
-  "type": "sonar", // اختر بدقة من: ["sonar", "medication", "lab", "report", "other"]
-  "typeNameArabic": "سونار", // "سونار" أو "علاج وأدوية" أو "تحليل مختبري" أو "تقرير واستشارة" أو "أخرى"
-  "suggestedMember": "إيمان", // إذا ظهر اسم المريض أو قرائن واضحة تشير لأحد أفراد العائلة اختر الأنسب من: ["حيدر", "إيمان", "رقية", "قنوت", "إيڤا"] وإلا اتركه فارغاً ""
-  "doctorOrClinic": "اسم الطبيب المعالج أو العيادة أو المستشفى أو مركز السونار والمختبر",
-  "date": "YYYY-MM-DD", // تاريخ الفحص أو الراشيتة بصيغة YYYY-MM-DD إذا وجد، وإذا لم يوجد استخدم تاريخ اليوم
-  "diagnosisOrReason": "التشخيص الطبي أو سبب الفحص (مثال: التهاب حاد، فحص دوري، كشفية باطنية، متابعة حمل)",
-  "findings": "أهم النتائج أو الملاحظات الواردة في السونار أو التقرير",
-  "instructions": "طريقة الاستخدام، النصائح الطبية، الحمية أو موعد المراجعة القادمة إن وجد",
-  "cost": 0, // الأجرة أو التكلفة بالأرقام فقط إن ظهرت في الوصل أو الفحص
-  "medications": [ // إذا كانت الصورة تحتوي راشيتة أو علبة علاج أو أدوية، اذكر كل دواء بتفاصيله:
-    {
-      "name": "اسم الدواء العلمي أو التجاري مع العيار (مثال: Amoxicillin 500mg أو كبسول أوجمنتين)",
-      "dosage": "الجرعة وتكرار الأخذ (مثال: حبة واحدة مرتين يومياً بعد الأكل)",
-      "duration": "المدة (مثال: لمدة 5 أيام)",
-      "notes": "أي تنبيه خاص (مثال: قبل النوم، مع شرب ماء كثير)"
-    }
+  "title": "عنوان واضح ومختصر (مثال: تحليل دم شامل CBC، وصفة التهاب، سونار بطن، أشعة صدر)",
+  "type": "lab", // اختر بدقة من: ["lab", "prescription", "sonar", "xray", "medication", "disease", "report", "other"]
+  "typeNameArabic": "تحليل مختبري", // "تحليل مختبري" | "وصفة علاجية" | "سونار" | "أشعة" | "دواء" | "مرض وأعراض" | "تقرير طبي" | "أخرى"
+  "suggestedMember": "", // إذا ظهر اسم يشير لأحد أفراد العائلة اختر من ["حيدر", "إيمان", "رقية", "قنوت", "إيڤا"] وإلا ""
+  "doctorOrClinic": "اسم الطبيب أو المختبر أو العيادة",
+  "date": "YYYY-MM-DD",
+  "diagnosisOrReason": "التشخيص أو سبب الفحص",
+  "findings": "ملخص النتائج الطبية والملاحظات المهمة",
+  "instructions": "تعليمات الاستخدام أو المراجعة",
+  "cost": 0,
+  "medications": [
+    { "name": "اسم الدواء والعيار", "dosage": "الجرعة", "duration": "المدة", "notes": "ملاحظة" }
   ],
-  "notes": "أي ملاحظات إضافية مهمة أو تحذيرات طبية مكتوبة"
-}
-
-ملاحظات هامة جداً:
-1. إذا كانت الصورة عبارة عن سونار (Ultrasound): حدد type كـ "sonar" واكتب في findings ما رآه الطبيب (حجم الأعضاء، وجود حصى، عمر الجنين، سلامة النبض...).
-2. إذا كانت الصورة راشيتة طبية أو علاج: حدد type كـ "medication" واستخرج جميع الأدوية بدقة في مصفوفة medications.
-3. إذا كانت الصورة تحليلاً مختبرياً (Lab test): حدد type كـ "lab" واذكر الفحوصات والنتائج.
-4. أرجع JSON نقي فقط بدون أي كلام إضافي أو كتل تعليمية Markdown.`;
+  "symptoms": ["أعراض ظاهرة أو مرتبطة بالحالة"],
+  "diseases": ["الأمراض أو التشخيصات المكتشفة"],
+  "labValues": [
+    { "name": "اسم الفحص (مثل Vitamin D أو Hb)", "value": "القيمة", "unit": "الوحدة", "status": "low" }
+  ],
+  "recommendedVitamins": [
+    { "name": "اسم الفيتامين أو المكمل (مثل فيتامين D3 أو حديد أو B12)", "reason": "سبب التوصية بناءً على التحليل أو العلاج", "dosage": "إرشاد عام للاستشارة مع الطبيب" }
+  ],
+  "smartAdvice": [
+    "نصيحة طبية أو غذائية عملية واضحة بالعربية مخصصة لهذه النتيجة"
+  ],
+  "notes": "ملاحظات إضافية"
+}`;
 
   let lastError: Error | null = null;
+  const validTypes: HealthRecordType[] = [
+    "lab",
+    "prescription",
+    "sonar",
+    "xray",
+    "medication",
+    "disease",
+    "report",
+    "other",
+  ];
 
   for (const model of CANDIDATE_MODELS) {
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                ...imageParts,
-                { text: systemPrompt }
-              ]
-            }
-          ],
+          contents: [{ role: "user", parts: [...imageParts, { text: systemPrompt }] }],
           generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 2048,
-            responseMimeType: "application/json"
-          }
-        })
+            temperature: 0.15,
+            maxOutputTokens: 2500,
+            responseMimeType: "application/json",
+          },
+        }),
       });
 
-      if (!response.ok) {
-        const errText = await response.text();
-        console.warn(`Gemini model ${model} failed with status ${response.status}:`, errText.slice(0, 150));
-        continue;
-      }
-
+      if (!response.ok) continue;
       const resData = await response.json();
       const rawText = resData.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
 
-      if (!rawText) {
-        continue;
-      }
+      const parsed = parseJsonResponse<ScannedHealthData>(rawText);
 
-      let parsed: ScannedHealthData;
-      try {
-        let cleaned = rawText.trim();
-        if (cleaned.startsWith("```json")) {
-          cleaned = cleaned.replace(/^```json\s*/, "").replace(/\s*```$/, "");
-        } else if (cleaned.startsWith("```")) {
-          cleaned = cleaned.replace(/^```\s*/, "").replace(/\s*```$/, "");
-        }
-        parsed = JSON.parse(cleaned);
-      } catch (e) {
-        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          parsed = JSON.parse(jsonMatch[0]);
-        } else {
-          throw new Error("لم يتمكن الذكاء الاصطناعي من قراءة محتوى المستند الطبي كـ JSON صالح");
-        }
-      }
-
-      // Normalize types
-      if (!parsed.type || !["sonar", "medication", "lab", "report", "other"].includes(parsed.type)) {
+      if (!parsed.type || !validTypes.includes(parsed.type)) {
         const titleLower = (parsed.title || "").toLowerCase();
-        if (titleLower.includes("سونار") || titleLower.includes("sonar") || titleLower.includes("ultra")) {
-          parsed.type = "sonar";
-        } else if (parsed.medications && parsed.medications.length > 0) {
-          parsed.type = "medication";
-        } else if (titleLower.includes("تحليل") || titleLower.includes("فحص دم") || titleLower.includes("lab")) {
-          parsed.type = "lab";
-        } else {
-          parsed.type = "report";
-        }
+        if (titleLower.includes("سونار") || titleLower.includes("sonar")) parsed.type = "sonar";
+        else if (titleLower.includes("أشعة") || titleLower.includes("اشعة") || titleLower.includes("x-ray") || titleLower.includes("xray")) parsed.type = "xray";
+        else if (titleLower.includes("وصفة") || titleLower.includes("راشيت")) parsed.type = "prescription";
+        else if (parsed.medications && parsed.medications.length > 0) parsed.type = "medication";
+        else if (titleLower.includes("تحليل") || titleLower.includes("lab")) parsed.type = "lab";
+        else parsed.type = "report";
       }
 
       if (!parsed.typeNameArabic) {
-        const map: Record<string, string> = {
-          sonar: "سونار",
-          medication: "علاج وأدوية",
+        const map: Record<HealthRecordType, string> = {
           lab: "تحليل مختبري",
-          report: "تقرير واستشارة",
-          other: "سجل صحي"
+          prescription: "وصفة علاجية",
+          sonar: "سونار",
+          xray: "أشعة",
+          medication: "دواء",
+          disease: "مرض وأعراض",
+          report: "تقرير طبي",
+          other: "سجل صحي",
         };
         parsed.typeNameArabic = map[parsed.type] || "سجل صحي";
       }
 
-      if (!parsed.date) {
-        parsed.date = new Date().toISOString().split("T")[0];
-      }
-
+      if (!parsed.date) parsed.date = new Date().toISOString().split("T")[0];
       return parsed;
     } catch (err: any) {
       lastError = err;
-      console.warn(`Gemini model ${model} encountered error:`, err?.message);
     }
   }
 
-  throw lastError || new Error("فشلت جميع نماذج الذكاء الاصطناعي في فحص المستند الطبي. يرجى التأكد من وضوح الصورة والمحاولة مرة أخرى.");
+  throw lastError || new Error("تعذر قراءة المستند الطبي بالذكاء الاصطناعي. تأكد من وضوح الصورة وحاول مجدداً.");
+}
+
+/**
+ * مستشار صحي ذكي يقرأ جميع سجلات فرد العائلة (تحاليل، سونار، أشعة، وصفات، أدوية، أمراض وأعراض)
+ * ويقدّم خطة فيتامينات ونصائح مخصصة له.
+ */
+export async function analyzeMemberHealthProfileWithGemini(
+  memberName: string,
+  records: FamilyHealthRecord[]
+): Promise<MemberHealthAIProfile> {
+  const apiKey = getGeminiKey();
+  const compact = records.slice(0, 25).map((r) => ({
+    date: r.date,
+    type: r.typeNameArabic || r.type,
+    title: r.title,
+    diagnosis: r.diagnosisOrReason,
+    findings: r.findings,
+    instructions: r.instructions,
+    medications: r.medications,
+    symptoms: r.symptoms,
+    diseases: r.diseases,
+    labValues: r.labValues,
+    notes: r.notes,
+  }));
+
+  const prompt = `أنت طبيب استشاري ذكي. لديك السجل الصحي الكامل لفرد العائلة "${memberName}" (تحاليل، وصفات، سونار، أشعة، أدوية، أمراض وأعراض):
+${JSON.stringify(compact)}
+
+قدّم تحليلاً صحياً ذكياً وشاملاً بالعربية لهذا الفرد، واقتراحات فيتامينات ومكملات مناسبة ونصائح غذائية ويومية وتنبيهات مهمة (مع التذكير بأنها إرشادات لا تغني عن الطبيب).
+أعد JSON نقي فقط بهذا الشكل:
+{
+  "summary": "ملخص واضح لحالة الفرد الصحية بناءً على مرفقاته وسجلاته (2-3 جمل)",
+  "recommendedVitamins": [
+    { "name": "اسم الفيتامين / المكمل", "reason": "لماذا يناسب هذا الفرد تحديداً", "dosage": "وقت الاستخدام المقترح" }
+  ],
+  "smartAdvice": [
+    "نصيحة عملية مخصصة رقم 1",
+    "نصيحة عملية مخصصة رقم 2"
+  ],
+  "warnings": [
+    "أي تنبيه طبي أو تداخل دوائي أو فحص متابعة مقترح"
+  ]
+}`;
+
+  let lastError: Error | null = null;
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 1800,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+      if (!response.ok) continue;
+      const resData = await response.json();
+      const rawText = resData.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
+      const parsed = parseJsonResponse<Omit<MemberHealthAIProfile, "analyzedAt">>(rawText);
+      return {
+        summary: parsed.summary || "تم تحليل السجل الصحي بنجاح.",
+        recommendedVitamins: Array.isArray(parsed.recommendedVitamins) ? parsed.recommendedVitamins : [],
+        smartAdvice: Array.isArray(parsed.smartAdvice) ? parsed.smartAdvice : [],
+        warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        analyzedAt: new Date().toISOString(),
+      };
+    } catch (err: any) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error("تعذر تحليل السجل الصحي بالذكاء الاصطناعي حالياً.");
 }

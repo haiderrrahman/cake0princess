@@ -9,6 +9,8 @@ export interface FamilyMemberNeed {
   priority?: "عاجل" | "مهم" | "متوسط" | "عادي" | string;
   notes?: string;
   status: "pending" | "available" | "completed";
+  dueDate?: string; // YYYY-MM-DD (للواجبات والمهام المجدولة)
+  dueTime?: string; // HH:mm (وقت التنبيه المسرحي للواجب)
   createdAt: string;
   expenseId?: string;
   expenseDate?: string;
@@ -22,11 +24,34 @@ export interface HealthMedicationItem {
   notes?: string;
 }
 
+export interface HealthLabValue {
+  name: string;
+  value: string;
+  unit?: string;
+  status?: "normal" | "high" | "low";
+}
+
+export interface HealthVitaminRecommendation {
+  name: string;
+  reason: string;
+  dosage?: string;
+}
+
+export type HealthRecordType =
+  | "lab"
+  | "prescription"
+  | "sonar"
+  | "xray"
+  | "medication"
+  | "disease"
+  | "report"
+  | "other";
+
 export interface FamilyHealthRecord {
   id: string;
   member: string; // "حيدر" | "إيمان" | "رقية" | "قنوت" | "إيڤا" | "العائلة"
   title: string;
-  type: "sonar" | "medication" | "lab" | "report" | "other";
+  type: HealthRecordType;
   typeNameArabic?: string;
   date: string; // YYYY-MM-DD
   doctorOrClinic?: string;
@@ -35,6 +60,11 @@ export interface FamilyHealthRecord {
   instructions?: string;
   cost?: number;
   medications?: HealthMedicationItem[];
+  symptoms?: string[];
+  diseases?: string[];
+  labValues?: HealthLabValue[];
+  recommendedVitamins?: HealthVitaminRecommendation[];
+  smartAdvice?: string[];
   imageUrl?: string;
   imageThumbnail?: string;
   notes?: string;

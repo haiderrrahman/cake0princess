@@ -365,14 +365,22 @@ export default function ExternalOrdersAdmin() {
         const rB = rank(b);
         if (rA !== rB) return rA - rB;
 
-        // 2. داخل المسلّم: حسب وقت/ترتيب التسليم (الأحدث بالبداية والأقدم بالأخير)
+        // 2. داخل غير المسلّم (قيد التحضير): الأقرب تسليماً بالأعلى (اليوم ثم باجر ثم الأبعد)
+        if (rA === 0) {
+          const dA = toMillis(a.deliveryDate) || FAR_FUTURE;
+          const dB = toMillis(b.deliveryDate) || FAR_FUTURE;
+          if (dA !== dB) return dA - dB;
+          return (toMillis(b.createdAt) || 0) - (toMillis(a.createdAt) || 0);
+        }
+
+        // 3. داخل المسلّم: حسب تاريخ/وقت التسليم (الأحدث بالبداية والأقدم بالأخير)
         if (rA === 1) {
           const dA = toMillis(a.deliveredAt) || toMillis(a.deliveryDate) || toMillis(a.createdAt) || 0;
           const dB = toMillis(b.deliveredAt) || toMillis(b.deliveryDate) || toMillis(b.createdAt) || 0;
           return dB - dA;
         }
 
-        // 3. داخل غير المسلّم (والملغى): الأحدث بالبداية والأقدم بالأخير
+        // 4. الملغى: الأحدث بالبداية
         const tA = toMillis(a.createdAt) || toMillis(a.deliveryDate) || 0;
         const tB = toMillis(b.createdAt) || toMillis(b.deliveryDate) || 0;
         return tB - tA;

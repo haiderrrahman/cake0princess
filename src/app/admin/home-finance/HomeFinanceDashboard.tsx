@@ -25,6 +25,7 @@ const IraqLottoHub = dynamic(() => import("./IraqLottoHub"), { ssr: false });
 import { computeImminentDrawAlerts, BASELINE_SNAPSHOT } from "@/lib/lotoIqService";
 const WomenCycleCare = dynamic(() => import("./WomenCycleCare"), { ssr: false });
 const FamilySection = dynamic(() => import("./FamilySection"), { ssr: false });
+const TheatricalDutyAlert = dynamic(() => import("@/components/TheatricalDutyAlert"), { ssr: false });
 import { FamilyHealthRecord } from "./familyTypes";
 import { buildHomeInsights, analyzeExpenseDraft, dailySeed, buildPriceBook, comparePrice } from "./expenseInsights";
 import { MoneyPulse, type DueItem } from "./MoneyPulse";
@@ -5070,7 +5071,7 @@ setEditTrip(null);
       )}
 
       {/* ═══════════════ CLEAN COMPACT HEADER ═══════════════ */}
-      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-8 pb-3.5 px-4 sm:px-6 overflow-hidden shadow-md border-b border-white/10 transition-colors">
+      <div className="relative bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 dark:from-black dark:via-[#130726] dark:to-[#080d1e] pt-[68px] pb-4 px-4 sm:px-6 overflow-hidden shadow-md border-b border-white/10 transition-colors">
         <div className="relative z-10 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <Link 
@@ -8699,12 +8700,29 @@ setEditTrip(null);
             familyNeeds={familyNeeds}
             setFamilyNeeds={setFamilyNeeds}
             expenses={expenses}
+            setExpenses={setExpenses}
             familyHealth={familyHealth}
             setFamilyHealth={setFamilyHealth}
+            settings={settings}
+            setSettings={setSettings}
             syncToFirebase={syncToFirebase}
             fmt={fmt}
           />
         )}
+
+        {/* إشعار مسرحي تلقائي لواجبات ومهام أفراد العائلة في وقتها */}
+        <TheatricalDutyAlert
+          familyNeeds={familyNeeds}
+          familyAvatars={(settings as any)?.familyAvatars}
+          onCompleteDuty={(duty) => {
+            const updated = familyNeeds.map((n) =>
+              n.id === duty.id ? { ...n, status: "completed" as const } : n
+            );
+            setFamilyNeeds(updated);
+            syncToFirebase("familyNeeds", updated);
+            toast.success(`أحسنت! تم إنجاز واجب ${duty.member} ✅`);
+          }}
+        />
 
         {/* ═══════════════ FUTURE PLANS TAB ═══════════════ */}
         {activeTab === "futurePlans" && (

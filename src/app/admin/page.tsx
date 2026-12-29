@@ -388,7 +388,7 @@ export default function AdminDashboard() {
     <div className="min-h-screen bg-slate-50 dark:bg-[#0b0912] text-slate-800 dark:text-slate-100 pb-32">
       {/* ── الترويسة ── */}
       <header className="bg-white dark:bg-[#120f1c] border-b border-slate-200/80 dark:border-white/10">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-10 pb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-[68px] pb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
               <img src="/cp-logo-sm.png" alt="كيك الأميرة" className="w-9 h-9 object-contain" />

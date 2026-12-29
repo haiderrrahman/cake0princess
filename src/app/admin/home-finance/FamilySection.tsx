@@ -2,9 +2,7 @@
 
 import React, { useState, useMemo, useRef } from "react";
 import {
-  Users,
   Target,
-  Heart,
   ShoppingCart,
   ShoppingBag,
   Trophy,
@@ -16,98 +14,128 @@ import {
   Image as ImageIcon,
   Sparkles,
   Loader2,
-  Eye,
   X,
   Calendar,
-  FileText,
   Stethoscope,
   Pill,
   Flower2,
-  Search,
-  ExternalLink,
-  Star,
-  Award,
   AlertTriangle,
-  ZoomIn,
   Clock,
-  Building2,
   Activity,
   CheckCircle2,
-  RotateCw
+  ArrowRight,
+  Brain,
+  ShieldAlert,
+  BellRing
 } from "lucide-react";
 import { toast } from "sonner";
 import { customConfirm } from "@/lib/customConfirm";
-import { uploadImageResiliently, getLocalImage } from "@/lib/hfImageStore";
-import { scanHealthRecordWithGemini, ScannedHealthData } from "@/lib/scanHealthRecordClient";
+import { uploadImageResiliently, compressToTinyThumbnail } from "@/lib/hfImageStore";
+import {
+  scanHealthRecordWithGemini,
+  analyzeMemberHealthProfileWithGemini,
+  MemberHealthAIProfile,
+} from "@/lib/scanHealthRecordClient";
 import WomenCycleCare from "./WomenCycleCare";
-import FamilyCompetition, { PARTICIPANTS, ParticipantId } from "./FamilyCompetition";
-import { FamilyMemberNeed, FamilyHealthRecord, HealthMedicationItem } from "./familyTypes";
-
-interface ExpenseItemSummary {
-  id: string;
-  name: string;
-  quantity?: number;
-  price?: number;
-  category?: string;
-  place?: string;
-}
-
-interface ExpenseSummary {
-  id: string;
-  name: string;
-  amount: number;
-  date: string;
-  category?: string;
-  place?: string;
-  beneficiary?: string;
-  items?: ExpenseItemSummary[];
-  receiptImages?: string[];
-}
+import FamilyCompetition from "./FamilyCompetition";
+import {
+  FamilyMemberNeed,
+  FamilyHealthRecord,
+  HealthRecordType,
+} from "./familyTypes";
 
 interface FamilySectionProps {
   familyNeeds: FamilyMemberNeed[];
   setFamilyNeeds: React.Dispatch<React.SetStateAction<FamilyMemberNeed[]>>;
   expenses: any[];
+  setExpenses?: React.Dispatch<React.SetStateAction<any[]>>;
   familyHealth: FamilyHealthRecord[];
   setFamilyHealth: React.Dispatch<React.SetStateAction<FamilyHealthRecord[]>>;
+  settings?: any;
+  setSettings?: React.Dispatch<React.SetStateAction<any>>;
   syncToFirebase: (key: string, data: any) => Promise<void>;
   fmt: (n: number) => string;
 }
 
-const FAMILY_MEMBERS_LIST = [
-  { name: "الكل", emoji: "👨‍👩‍👧‍👦", isAll: true },
-  { name: "حيدر", emoji: "👨🏻" },
-  { name: "إيمان", emoji: "👩🏻", hasCycle: true },
-  { name: "رقية", emoji: "👧🏻", hasCycle: true, compId: "ruqayya" },
-  { name: "قنوت", emoji: "👧🏻", compId: "qunoot" },
-  { name: "إيڤا", emoji: "👶🏻", compId: "eva" },
-  { name: "العائلة", emoji: "🏠" },
+interface MemberDef {
+  name: string;
+  role: string;
+  emoji: string;
+  gradient: string;
+  ring: string;
+  hasCycle?: boolean;
+}
+
+const FIVE_MEMBERS: MemberDef[] = [
+  {
+    name: "حيدر",
+    role: "الأب",
+    emoji: "👨🏻",
+    gradient: "from-sky-500 via-blue-600 to-indigo-700",
+    ring: "ring-sky-400/50",
+  },
+  {
+    name: "إيمان",
+    role: "الأم",
+    emoji: "👩🏻",
+    gradient: "from-pink-500 via-rose-500 to-fuchsia-600",
+    ring: "ring-pink-400/50",
+    hasCycle: true,
+  },
+  {
+    name: "رقية",
+    role: "الابنة",
+    emoji: "👧🏻",
+    gradient: "from-violet-500 via-purple-600 to-fuchsia-600",
+    ring: "ring-purple-400/50",
+    hasCycle: true,
+  },
+  {
+    name: "قنوت",
+    role: "الابنة",
+    emoji: "👧🏻",
+    gradient: "from-emerald-500 via-teal-500 to-cyan-600",
+    ring: "ring-emerald-400/50",
+  },
+  {
+    name: "إيڤا",
+    role: "الصغيرة",
+    emoji: "👶🏻",
+    gradient: "from-amber-400 via-orange-500 to-rose-500",
+    ring: "ring-amber-400/50",
+  },
 ];
+
+const HEALTH_TYPES: { key: HealthRecordType; label: string; emoji: string }[] = [
+  { key: "lab", label: "تحليل مختبري", emoji: "🧪" },
+  { key: "prescription", label: "وصفة علاجية", emoji: "📋" },
+  { key: "sonar", label: "سونار", emoji: "🩻" },
+  { key: "xray", label: "أشعة", emoji: "🦴" },
+  { key: "medication", label: "دواء", emoji: "💊" },
+  { key: "disease", label: "مرض وأعراض", emoji: "🤒" },
+  { key: "report", label: "تقرير طبي", emoji: "📄" },
+  { key: "other", label: "أخرى", emoji: "🩺" },
+];
+
+const todayStr = () => new Date().toISOString().split("T")[0];
 
 export default function FamilySection({
   familyNeeds,
   setFamilyNeeds,
   expenses,
+  setExpenses,
   familyHealth,
   setFamilyHealth,
+  settings,
+  setSettings,
   syncToFirebase,
-  fmt
+  fmt,
 }: FamilySectionProps) {
-  // Selected Member & Sub-Tab
-  const [activeMember, setActiveMember] = useState<string>("إيمان");
-  const [activeSubTab, setActiveSubTab] = useState<"duties" | "health" | "purchases" | "needs" | "competitions">("duties");
-
-  // Health-specific view: "records" vs "womenCycle" (for Iman & Ruqaya)
+  // null = شاشة البطاقات الـ 5 الكبيرة، وعند اختيار اسم نفتح ملفه الكامل
+  const [selectedMember, setSelectedMember] = useState<string | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<"duties" | "health" | "shopping" | "competitions">("duties");
   const [healthSubView, setHealthSubView] = useState<"records" | "cycle">("records");
-
-  // Filters & Searches
-  const [searchQuery, setSearchQuery] = useState("");
-  const [dutyFilter, setDutyFilter] = useState<"all" | "pending" | "completed">("all");
-  const [needFilter, setNeedFilter] = useState<"all" | "pending" | "completed">("all");
   const [healthTypeFilter, setHealthTypeFilter] = useState<string>("all");
-
-  // Competition inline toggle
-  const [showFullCompetition, setShowFullCompetition] = useState(false);
 
   // Modals
   const [showDutyModal, setShowDutyModal] = useState(false);
@@ -116,425 +144,616 @@ export default function FamilySection({
   const [showNeedModal, setShowNeedModal] = useState(false);
   const [editNeed, setEditNeed] = useState<FamilyMemberNeed | null>(null);
 
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
+  const [purchaseAddToExpenses, setPurchaseAddToExpenses] = useState(true);
+
   const [showHealthModal, setShowHealthModal] = useState(false);
   const [editHealth, setEditHealth] = useState<FamilyHealthRecord | null>(null);
   const [healthImagePreview, setHealthImagePreview] = useState<string | null>(null);
   const [isScanningHealth, setIsScanningHealth] = useState(false);
   const [scanHealthStatus, setScanHealthStatus] = useState("");
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
 
-  // Lightbox for full-size inspection of Sonar or Prescription photo
-  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string; recordId?: string } | null>(null);
-  const [lightboxFullRes, setLightboxFullRes] = useState<string | null>(null);
+  // Smart AI Health Advisor per member
+  const [aiProfiles, setAiProfiles] = useState<Record<string, MemberHealthAIProfile>>(() => {
+    return (settings?.familyHealthAIProfiles as Record<string, MemberHealthAIProfile>) || {};
+  });
+  const [isAnalyzingMember, setIsAnalyzingMember] = useState(false);
 
-  // File input refs for Health scanner
+  // Avatar upload refs
+  const avatarTargetRef = useRef<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingAvatarFor, setUploadingAvatarFor] = useState<string | null>(null);
+
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  // ──────────────────────────────────────────
-  // FILTERED DATA BY MEMBER
-  // ──────────────────────────────────────────
-  const isViewingAll = activeMember === "الكل";
+  const familyAvatars: Record<string, string> = settings?.familyAvatars || {};
 
-  // Duties
+  // ──────────────────────────────────────────
+  // STATS PER MEMBER FOR THE 5 BIG CARDS
+  // ──────────────────────────────────────────
+  const statsByMember = useMemo(() => {
+    const map: Record<string, { duties: number; health: number; needs: number; purchasesCount: number }> = {};
+    FIVE_MEMBERS.forEach((m) => {
+      const duties = familyNeeds.filter((n) => n.member === m.name && n.type === "duty" && n.status === "pending").length;
+      const needs = familyNeeds.filter((n) => n.member === m.name && n.type !== "duty" && n.type !== "expense" && n.status === "pending").length;
+      const health = familyHealth.filter((h) => h.member === m.name).length;
+      const purchasesCount =
+        familyNeeds.filter((n) => n.member === m.name && n.type === "expense").length +
+        expenses.filter((e: any) => (e.beneficiary === m.name || (e.name || "").includes(m.name))).length;
+      map[m.name] = { duties, health, needs, purchasesCount };
+    });
+    return map;
+  }, [familyNeeds, familyHealth, expenses]);
+
+  // ──────────────────────────────────────────
+  // CURRENT MEMBER FILTERED DATA
+  // ──────────────────────────────────────────
+  const currentMemberDef = useMemo(
+    () => FIVE_MEMBERS.find((m) => m.name === selectedMember) || null,
+    [selectedMember]
+  );
+
   const memberDuties = useMemo(() => {
-    return familyNeeds.filter(n => {
-      if (n.type !== "duty") return false;
-      if (!isViewingAll && n.member !== activeMember) return false;
-      return true;
-    });
-  }, [familyNeeds, activeMember, isViewingAll]);
+    if (!selectedMember) return [];
+    return familyNeeds
+      .filter((n) => n.member === selectedMember && n.type === "duty")
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+        return (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
+      });
+  }, [familyNeeds, selectedMember]);
 
-  // Needs (نواقص)
   const memberNeeds = useMemo(() => {
-    return familyNeeds.filter(n => {
-      if (n.type === "duty" || n.type === "expense") return false;
-      if (!isViewingAll && n.member !== activeMember) return false;
-      return true;
-    });
-  }, [familyNeeds, activeMember, isViewingAll]);
+    if (!selectedMember) return [];
+    return familyNeeds
+      .filter((n) => n.member === selectedMember && n.type !== "duty" && n.type !== "expense")
+      .sort((a, b) => (a.status === "pending" ? -1 : 1) - (b.status === "pending" ? -1 : 1));
+  }, [familyNeeds, selectedMember]);
 
-  // Purchases (مشتريات من المصاريف وقائمة العائلة)
   const memberPurchases = useMemo(() => {
-    const list: {
-      id: string;
-      title: string;
-      amount: number;
-      date: string;
-      place?: string;
-      category?: string;
-      member: string;
-      items?: ExpenseItemSummary[];
-    }[] = [];
+    if (!selectedMember) return [];
+    const list: { id: string; title: string; amount: number; date: string; source: "direct" | "expense"; category?: string; place?: string }[] = [];
 
-    // From familyNeeds flagged as expense or completed need with price
-    familyNeeds.forEach(n => {
-      if (!isViewingAll && n.member !== activeMember) return;
+    familyNeeds.forEach((n) => {
+      if (n.member !== selectedMember) return;
       if (n.type === "expense" || (n.type !== "duty" && (n.status === "available" || n.status === "completed") && (n.estimatedPrice || 0) > 0)) {
         list.push({
           id: n.id,
           title: n.title,
           amount: Number(n.estimatedPrice) || 0,
           date: n.expenseDate || n.createdAt?.split("T")[0] || "",
+          source: "direct",
           category: n.category,
-          member: n.member,
         });
       }
     });
 
-    // From main expenses that mention member or are tagged with member
     expenses.forEach((exp: any) => {
       const ben = exp.beneficiary || "";
       const expName = exp.name || "";
-      const isForMember = isViewingAll || ben === activeMember || expName.includes(activeMember);
-      if (isForMember && !list.some(l => l.id === exp.id)) {
+      const isForMember = ben === selectedMember || expName.includes(selectedMember);
+      if (isForMember && !list.some((l) => l.id === exp.id)) {
         list.push({
           id: exp.id,
-          title: exp.name || "مصروف شخصي",
+          title: exp.name || "مصروف",
           amount: Number(exp.amount) || 0,
           date: exp.date || "",
-          place: exp.place || exp.storeName,
+          source: "expense",
           category: exp.category,
-          member: ben || activeMember,
-          items: exp.items || []
+          place: exp.place || exp.storeName,
         });
       }
     });
 
-    // Sort by date descending
     return list.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  }, [familyNeeds, expenses, activeMember, isViewingAll]);
+  }, [familyNeeds, expenses, selectedMember]);
 
-  const totalPurchasesSpend = useMemo(() => {
-    return memberPurchases.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-  }, [memberPurchases]);
+  const totalPurchasesSpend = useMemo(
+    () => memberPurchases.reduce((s, p) => s + (Number(p.amount) || 0), 0),
+    [memberPurchases]
+  );
 
-  // Health Records
   const memberHealthRecords = useMemo(() => {
-    return familyHealth.filter(h => {
-      if (!isViewingAll && h.member !== activeMember) return false;
-      return true;
-    }).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  }, [familyHealth, activeMember, isViewingAll]);
+    if (!selectedMember) return [];
+    return familyHealth
+      .filter((h) => h.member === selectedMember)
+      .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  }, [familyHealth, selectedMember]);
 
-  // Quick stats per member
-  const memberStats = useMemo(() => {
-    const stats: Record<string, { duties: number; health: number; purchases: number; needs: number }> = {};
-    FAMILY_MEMBERS_LIST.forEach(m => {
-      const mName = m.name;
-      const isAll = m.isAll;
-      const dutiesCount = familyNeeds.filter(n => (isAll || n.member === mName) && n.type === "duty" && n.status === "pending").length;
-      const needsCount = familyNeeds.filter(n => (isAll || n.member === mName) && n.type !== "duty" && n.type !== "expense" && n.status === "pending").length;
-      const healthCount = familyHealth.filter(h => (isAll || h.member === mName)).length;
-      const purchasesSum = familyNeeds
-        .filter(n => (isAll || n.member === mName) && (n.type === "expense" || (n.status === "completed" && (n.estimatedPrice || 0) > 0)))
-        .reduce((s, n) => s + (Number(n.estimatedPrice) || 0), 0);
+  // Aggregate smart vitamins & advice from individual records + holistic AI profile
+  const aggregatedHealthInsights = useMemo(() => {
+    const vitaminsMap = new Map<string, { name: string; reason: string; dosage?: string }>();
+    const adviceSet = new Set<string>();
+    const warningsSet = new Set<string>();
 
-      stats[mName] = {
-        duties: dutiesCount,
-        needs: needsCount,
-        health: healthCount,
-        purchases: purchasesSum
-      };
+    const savedProfile = selectedMember ? aiProfiles[selectedMember] : null;
+    savedProfile?.recommendedVitamins?.forEach((v) => vitaminsMap.set(v.name, v));
+    savedProfile?.smartAdvice?.forEach((a) => adviceSet.add(a));
+    savedProfile?.warnings?.forEach((w) => warningsSet.add(w));
+
+    memberHealthRecords.forEach((r) => {
+      r.recommendedVitamins?.forEach((v) => {
+        if (!vitaminsMap.has(v.name)) vitaminsMap.set(v.name, v);
+      });
+      r.smartAdvice?.forEach((a) => adviceSet.add(a));
     });
-    return stats;
-  }, [familyNeeds, familyHealth]);
+
+    return {
+      summary: savedProfile?.summary || "",
+      vitamins: Array.from(vitaminsMap.values()),
+      advice: Array.from(adviceSet),
+      warnings: Array.from(warningsSet),
+    };
+  }, [memberHealthRecords, aiProfiles, selectedMember]);
 
   // ──────────────────────────────────────────
-  // LIGHTBOX HANDLER
+  // HANDLERS: AVATAR UPLOAD
   // ──────────────────────────────────────────
-  const handleOpenLightbox = async (imgUrl: string, title: string, recordId?: string) => {
-    setLightboxImage({ url: imgUrl, title, recordId });
-    setLightboxFullRes(null);
-    if (recordId) {
-      try {
-        const cachedOriginal = await getLocalImage(`hf_${recordId}`);
-        if (cachedOriginal) {
-          setLightboxFullRes(cachedOriginal);
-        }
-      } catch (err) {
-        // Fallback to url
-      }
-    }
-  };
-
-  // ──────────────────────────────────────────
-  // HEALTH AI SCANNER
-  // ──────────────────────────────────────────
-  const handleHealthImageSelected = async (file: File) => {
+  const handleAvatarSelected = async (file: File) => {
+    const member = avatarTargetRef.current;
+    if (!member) return;
+    setUploadingAvatarFor(member);
     try {
-      setIsScanningHealth(true);
-      setScanHealthStatus("جاري تجهيز الصورة وضغطها للفحص...");
-
-      // Convert to base64
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
+      const reader = new FileReader();
+      const dataUrl = await new Promise<string>((resolve, reject) => {
         reader.onload = () => resolve(reader.result as string);
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
+      const compact = await compressToTinyThumbnail(dataUrl, 360, 0.82);
+      const uploadedUrl = await uploadImageResiliently("health", `avatar_${member}_${Date.now()}`, compact);
+      const nextSettings = {
+        ...(settings || {}),
+        familyAvatars: {
+          ...(settings?.familyAvatars || {}),
+          [member]: uploadedUrl,
+        },
+      };
+      setSettings?.(nextSettings);
+      await syncToFirebase("settings", nextSettings);
+      toast.success(`تم تحديث صورة ${member} بنجاح 📸`);
+    } catch {
+      toast.error("تعذر حفظ الصورة، حاول مرة أخرى");
+    } finally {
+      setUploadingAvatarFor(null);
+      avatarTargetRef.current = null;
+    }
+  };
 
-      setHealthImagePreview(base64);
+  // ──────────────────────────────────────────
+  // HANDLERS: DUTIES (الواجبات والمهام)
+  // ──────────────────────────────────────────
+  const handleSaveDuty = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedMember) return;
+    const fd = new FormData(e.currentTarget);
+    const title = (fd.get("title") as string || "").trim();
+    if (!title) {
+      toast.error("أدخل عنوان الواجب / المهمة");
+      return;
+    }
+    const priority = (fd.get("priority") as string) || "مهم";
+    const dueDate = (fd.get("dueDate") as string) || "";
+    const dueTime = (fd.get("dueTime") as string) || "";
+    const notes = (fd.get("notes") as string) || "";
 
-      // Call Gemini Vision
-      const parsed: ScannedHealthData = await scanHealthRecordWithGemini(base64, (status) => {
-        setScanHealthStatus(status);
+    const item: FamilyMemberNeed = {
+      id: editDuty ? editDuty.id : `duty_${Date.now()}`,
+      member: selectedMember,
+      title,
+      type: "duty",
+      category: "واجبات ومهام",
+      priority,
+      ...(dueDate ? { dueDate } : {}),
+      ...(dueTime ? { dueTime } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      status: editDuty ? editDuty.status : "pending",
+      createdAt: editDuty ? editDuty.createdAt : new Date().toISOString(),
+    };
+
+    const updated = editDuty
+      ? familyNeeds.map((n) => (n.id === editDuty.id ? item : n))
+      : [item, ...familyNeeds];
+    setFamilyNeeds(updated);
+    await syncToFirebase("familyNeeds", updated);
+    setShowDutyModal(false);
+    setEditDuty(null);
+    toast.success(
+      dueDate
+        ? `تم حفظ المهمة وسيظهر إشعار مسرحي في وقتها (${dueDate}${dueTime ? ` ${dueTime}` : ""}) 🎭`
+        : "تم حفظ الواجب بنجاح ✅"
+    );
+  };
+
+  const handleToggleDuty = async (duty: FamilyMemberNeed) => {
+    const nextStatus: "pending" | "completed" = duty.status === "completed" ? "pending" : "completed";
+    const updated = familyNeeds.map((n) => (n.id === duty.id ? { ...n, status: nextStatus } : n));
+    setFamilyNeeds(updated);
+    await syncToFirebase("familyNeeds", updated);
+    toast.success(nextStatus === "completed" ? `أحسنت! تم إنجاز واجب ${duty.member} ✅` : "تمت إعادة الواجب لقيد التنفيذ");
+  };
+
+  const handleDeleteFamilyItem = async (id: string) => {
+    if (!(await customConfirm("هل أنت متأكد من الحذف؟"))) return;
+    const updated = familyNeeds.filter((n) => n.id !== id);
+    setFamilyNeeds(updated);
+    await syncToFirebase("familyNeeds", updated);
+    toast.success("تم الحذف");
+  };
+
+  // ──────────────────────────────────────────
+  // HANDLERS: NEEDS & DIRECT PURCHASES
+  // ──────────────────────────────────────────
+  const handleSaveNeed = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedMember) return;
+    const fd = new FormData(e.currentTarget);
+    const title = (fd.get("title") as string || "").trim();
+    if (!title) {
+      toast.error("أدخل اسم الناقص / الاحتياج");
+      return;
+    }
+    const estimatedPrice = Number(fd.get("estimatedPrice")) || 0;
+    const notes = (fd.get("notes") as string) || "";
+
+    const item: FamilyMemberNeed = {
+      id: editNeed ? editNeed.id : `need_${Date.now()}`,
+      member: selectedMember,
+      title,
+      type: "need",
+      category: "نواقص العائلة",
+      estimatedPrice,
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      status: editNeed ? editNeed.status : "pending",
+      createdAt: editNeed ? editNeed.createdAt : new Date().toISOString(),
+    };
+
+    const updated = editNeed
+      ? familyNeeds.map((n) => (n.id === editNeed.id ? item : n))
+      : [item, ...familyNeeds];
+    setFamilyNeeds(updated);
+    await syncToFirebase("familyNeeds", updated);
+    setShowNeedModal(false);
+    setEditNeed(null);
+    toast.success("تم حفظ الناقص بنجاح");
+  };
+
+  const handleMarkNeedBought = async (need: FamilyMemberNeed) => {
+    const updated = familyNeeds.map((n) =>
+      n.id === need.id ? { ...n, status: "completed" as const, expenseDate: todayStr() } : n
+    );
+    setFamilyNeeds(updated);
+    await syncToFirebase("familyNeeds", updated);
+    toast.success(`تم نقل «${need.title}» إلى مشتريات ${need.member} ✅`);
+  };
+
+  const handleSaveDirectPurchase = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedMember) return;
+    const fd = new FormData(e.currentTarget);
+    const title = (fd.get("title") as string || "").trim();
+    const amount = Number(fd.get("amount")) || 0;
+    const date = (fd.get("date") as string) || todayStr();
+    const notes = (fd.get("notes") as string) || "";
+
+    if (!title || amount <= 0) {
+      toast.error("أدخل اسم المشترى والمبلغ");
+      return;
+    }
+
+    const id = `fp_${Date.now()}`;
+    const newNeedExp: FamilyMemberNeed = {
+      id,
+      member: selectedMember,
+      title,
+      type: "expense",
+      category: "مشتريات العائلة",
+      estimatedPrice: amount,
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+      status: "completed",
+      expenseDate: date,
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedNeeds = [newNeedExp, ...familyNeeds];
+    setFamilyNeeds(updatedNeeds);
+    await syncToFirebase("familyNeeds", updatedNeeds);
+
+    if (purchaseAddToExpenses && setExpenses) {
+      const exp = {
+        id,
+        name: `${title} (${selectedMember})`,
+        category: "عائلة وأطفال",
+        beneficiary: selectedMember,
+        amount,
+        date,
+        createdAt: new Date().toISOString(),
+      };
+      const updatedExpenses = [exp, ...expenses];
+      setExpenses(updatedExpenses);
+      await syncToFirebase("expenses", updatedExpenses);
+    }
+
+    setShowPurchaseModal(false);
+    toast.success(
+      purchaseAddToExpenses
+        ? `تمت إضافة المشترى لـ ${selectedMember} وتسجيله في المصاريف ✅`
+        : `تمت إضافة المشترى في سجل ${selectedMember} فقط ✅`
+    );
+  };
+
+  // ──────────────────────────────────────────
+  // HANDLERS: SMART HEALTH RECORDS & AI ADVISOR
+  // ──────────────────────────────────────────
+  const handleHealthImageSelected = async (file: File) => {
+    if (!selectedMember) return;
+    setIsScanningHealth(true);
+    setScanHealthStatus("جاري تجهيز الصورة الطبية...");
+    try {
+      const reader = new FileReader();
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
       });
+      setHealthImagePreview(dataUrl);
+      const scanned = await scanHealthRecordWithGemini(dataUrl, (st) => setScanHealthStatus(st));
 
-      // Prepare new/edited record
-      const newRec: FamilyHealthRecord = {
-        id: editHealth?.id || `health-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-        member: parsed.suggestedMember && ["حيدر", "إيمان", "رقية", "قنوت", "إيڤا"].includes(parsed.suggestedMember)
-          ? parsed.suggestedMember
-          : activeMember !== "الكل" ? activeMember : "إيمان",
-        title: parsed.title || "سجل صحي جديد",
-        type: parsed.type || "sonar",
-        typeNameArabic: parsed.typeNameArabic || "سونار",
-        date: parsed.date || new Date().toISOString().split("T")[0],
-        doctorOrClinic: parsed.doctorOrClinic || "",
-        diagnosisOrReason: parsed.diagnosisOrReason || "",
-        findings: parsed.findings || "",
-        instructions: parsed.instructions || "",
-        cost: parsed.cost || undefined,
-        medications: parsed.medications || [],
-        imageUrl: base64,
-        notes: parsed.notes || "",
-        createdAt: new Date().toISOString()
+      const draft: FamilyHealthRecord = {
+        id: `health_${Date.now()}`,
+        member: selectedMember,
+        title: scanned.title || "سجل طبي",
+        type: scanned.type || "report",
+        typeNameArabic: scanned.typeNameArabic,
+        date: scanned.date || todayStr(),
+        doctorOrClinic: scanned.doctorOrClinic || "",
+        diagnosisOrReason: scanned.diagnosisOrReason || "",
+        findings: scanned.findings || "",
+        instructions: scanned.instructions || "",
+        cost: scanned.cost || 0,
+        medications: scanned.medications || [],
+        symptoms: scanned.symptoms || [],
+        diseases: scanned.diseases || [],
+        labValues: scanned.labValues || [],
+        recommendedVitamins: scanned.recommendedVitamins || [],
+        smartAdvice: scanned.smartAdvice || [],
+        notes: scanned.notes || "",
+        createdAt: new Date().toISOString(),
       };
 
-      setEditHealth(newRec);
+      setEditHealth(draft);
       setShowHealthModal(true);
-      toast.success("تم مسح السونار/العلاج وقراءة بنوده بالذكاء الاصطناعي بنجاح 🧠✨");
+      toast.success("تمت قراءة المستند الطبي واستخراج الفيتامينات والنصائح بالذكاء الاصطناعي 🧠🩺");
     } catch (err: any) {
-      console.error("Health AI Scan error:", err);
-      toast.error(err?.message || "فشل مسح المستند الطبي. يرجى إدخال البيانات يدوياً");
-      // Still open modal so user can fill manually
-      if (healthImagePreview) {
-        setEditHealth({
-          id: `health-${Date.now()}`,
-          member: activeMember !== "الكل" ? activeMember : "إيمان",
-          title: "سجل صحي مرفق بصورة",
-          type: "sonar",
-          date: new Date().toISOString().split("T")[0],
-          imageUrl: healthImagePreview,
-          createdAt: new Date().toISOString()
-        });
-        setShowHealthModal(true);
-      }
+      toast.error(err?.message || "تعذر مسح الصورة، يمكنك الإدخال يدوياً");
+      setEditHealth({
+        id: `health_${Date.now()}`,
+        member: selectedMember,
+        title: "",
+        type: "lab",
+        date: todayStr(),
+        createdAt: new Date().toISOString(),
+      });
+      setShowHealthModal(true);
     } finally {
       setIsScanningHealth(false);
       setScanHealthStatus("");
-      if (cameraInputRef.current) cameraInputRef.current.value = "";
-      if (galleryInputRef.current) galleryInputRef.current.value = "";
     }
   };
 
-  // Save Health Record
   const handleSaveHealthRecord = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!editHealth) return;
-
-    try {
-      let finalImageUrl = editHealth.imageUrl || "";
-
-      // If it's a new base64 image, upload resiliently to Storage / IndexedDB
-      if (finalImageUrl.startsWith("data:image")) {
-        toast.info("جاري حفظ الصورة الطبية في السحابة بأعلى دقة ☁️...");
-        finalImageUrl = await uploadImageResiliently("health", editHealth.id, finalImageUrl);
-      }
-
-      const recordToSave: FamilyHealthRecord = {
-        ...editHealth,
-        imageUrl: finalImageUrl,
-        updatedAt: new Date().toISOString()
-      };
-
-      let updatedList: FamilyHealthRecord[];
-      const exists = familyHealth.some(h => h.id === recordToSave.id);
-      if (exists) {
-        updatedList = familyHealth.map(h => h.id === recordToSave.id ? recordToSave : h);
-      } else {
-        updatedList = [recordToSave, ...familyHealth];
-      }
-
-      setFamilyHealth(updatedList);
-      await syncToFirebase("familyHealth", updatedList);
-      setShowHealthModal(false);
-      setEditHealth(null);
-      setHealthImagePreview(null);
-      toast.success("تم حفظ السجل الطبي والصورة بنجاح 🏥✅");
-    } catch (err: any) {
-      console.error("Error saving health record:", err);
-      toast.error("فشل حفظ السجل الصحي");
-    }
-  };
-
-  // Delete Health Record (Prompts "هل تريد حذف هذا السجل الصحي؟ نعم / لا")
-  const handleDeleteHealthRecord = async (id: string) => {
-    if (!(await customConfirm("هل تريد حذف هذا السجل الطبي نهائياً؟", { confirmText: "نعم", cancelText: "لا" }))) {
+    if (!editHealth || !selectedMember) return;
+    const fd = new FormData(e.currentTarget);
+    const title = (fd.get("title") as string || "").trim();
+    if (!title) {
+      toast.error("أدخل عنوان السجل الصحي");
       return;
     }
-    const updated = familyHealth.filter(h => h.id !== id);
+
+    const type = ((fd.get("type") as HealthRecordType) || "report");
+    const typeLabel = HEALTH_TYPES.find((t) => t.key === type)?.label || "سجل صحي";
+    const symptomsRaw = (fd.get("symptoms") as string || "").trim();
+    const diseasesRaw = (fd.get("diseases") as string || "").trim();
+
+    let uploadedUrl = editHealth.imageUrl;
+    if (healthImagePreview) {
+      try {
+        const compact = await compressToTinyThumbnail(healthImagePreview, 1200, 0.84);
+        uploadedUrl = await uploadImageResiliently("health", `health_${selectedMember}_${Date.now()}`, compact);
+      } catch {}
+    }
+
+    const record: FamilyHealthRecord = {
+      ...editHealth,
+      member: selectedMember,
+      title,
+      type,
+      typeNameArabic: typeLabel,
+      date: (fd.get("date") as string) || todayStr(),
+      doctorOrClinic: (fd.get("doctorOrClinic") as string) || "",
+      diagnosisOrReason: (fd.get("diagnosisOrReason") as string) || "",
+      findings: (fd.get("findings") as string) || "",
+      instructions: (fd.get("instructions") as string) || "",
+      notes: (fd.get("notes") as string) || "",
+      symptoms: symptomsRaw ? symptomsRaw.split(/[،,]/).map((s) => s.trim()).filter(Boolean) : (editHealth.symptoms || []),
+      diseases: diseasesRaw ? diseasesRaw.split(/[،,]/).map((s) => s.trim()).filter(Boolean) : (editHealth.diseases || []),
+      ...(uploadedUrl ? { imageUrl: uploadedUrl } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const exists = familyHealth.some((h) => h.id === record.id);
+    const updated = exists
+      ? familyHealth.map((h) => (h.id === record.id ? record : h))
+      : [record, ...familyHealth];
+
     setFamilyHealth(updated);
     await syncToFirebase("familyHealth", updated);
-    toast.success("تم حذف السجل الصحي بنجاح 🗑️");
+    setShowHealthModal(false);
+    setEditHealth(null);
+    setHealthImagePreview(null);
+    toast.success("تم حفظ السجل الصحي بنجاح 🩺✅");
   };
 
-  // ──────────────────────────────────────────
-  // DUTY HANDLERS (واجبات)
-  // ──────────────────────────────────────────
-  const handleToggleDutyStatus = async (duty: FamilyMemberNeed) => {
-    const nextStatus: "pending" | "completed" = duty.status === "completed" || duty.status === "available" ? "pending" : "completed";
-    const updated = familyNeeds.map(n => n.id === duty.id ? { ...n, status: nextStatus } : n);
-    setFamilyNeeds(updated);
-    await syncToFirebase("familyNeeds", updated);
-    if (nextStatus === "completed") {
-      toast.success(`أحسنت! تم إنجاز الواجب لـ ${duty.member} ⭐🎯`);
-    }
+  const handleDeleteHealthRecord = async (id: string) => {
+    if (!(await customConfirm("حذف هذا السجل الطبي؟"))) return;
+    const updated = familyHealth.filter((h) => h.id !== id);
+    setFamilyHealth(updated);
+    await syncToFirebase("familyHealth", updated);
+    toast.success("تم حذف السجل الطبي");
   };
 
-  const handleSaveDuty = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const title = (fd.get("title") as string)?.trim();
-    if (!title) return toast.error("يرجى كتابة عنوان الواجب");
-
-    const member = (fd.get("member") as string) || (activeMember !== "الكل" ? activeMember : "رقية");
-    const priority = (fd.get("priority") as string) || "مهم";
-    const notes = (fd.get("notes") as string)?.trim() || "";
-
-    if (editDuty) {
-      const updated = familyNeeds.map(n => n.id === editDuty.id ? {
-        ...n,
-        title,
-        member,
-        priority,
-        notes
-      } : n);
-      setFamilyNeeds(updated);
-      await syncToFirebase("familyNeeds", updated);
-      toast.success("تم تعديل الواجب بنجاح");
-    } else {
-      const newDuty: FamilyMemberNeed = {
-        id: `duty-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-        type: "duty",
-        title,
-        member,
-        category: "واجبات",
-        priority,
-        notes,
-        status: "pending",
-        createdAt: new Date().toISOString()
-      };
-      const updated = [newDuty, ...familyNeeds];
-      setFamilyNeeds(updated);
-      await syncToFirebase("familyNeeds", updated);
-      toast.success("تمت إضافة الواجب الجديد بنجاح 🎯");
-    }
-
-    setShowDutyModal(false);
-    setEditDuty(null);
-  };
-
-  const handleDeleteDuty = async (id: string) => {
-    if (!(await customConfirm("هل تريد حذف هذا الواجب؟", { confirmText: "نعم", cancelText: "لا" }))) {
+  const handleRunSmartHealthAdvisor = async () => {
+    if (!selectedMember) return;
+    if (memberHealthRecords.length === 0) {
+      toast.error("أضف تحليلاً أو وصفة أو سونار أولاً ليتمكن الذكاء الاصطناعي من تحليلها");
       return;
     }
-    const updated = familyNeeds.filter(n => n.id !== id);
-    setFamilyNeeds(updated);
-    await syncToFirebase("familyNeeds", updated);
-    toast.success("تم حذف الواجب 🗑️");
-  };
-
-  // ──────────────────────────────────────────
-  // NEED HANDLERS (نواقص واحتياجات)
-  // ──────────────────────────────────────────
-  const handleToggleNeedStatus = async (need: FamilyMemberNeed) => {
-    const nextStatus: "pending" | "completed" = need.status === "completed" || need.status === "available" ? "pending" : "completed";
-    const updated = familyNeeds.map(n => n.id === need.id ? { ...n, status: nextStatus } : n);
-    setFamilyNeeds(updated);
-    await syncToFirebase("familyNeeds", updated);
-    toast.success(nextStatus === "completed" ? "تم تحديد الاحتياج كـ متوفر ومكتمل ✅" : "تمت إعادة الاحتياج لقائمة النواقص");
-  };
-
-  const handleSaveNeed = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const title = (fd.get("title") as string)?.trim();
-    if (!title) return toast.error("يرجى كتابة اسم الاحتياج");
-
-    const member = (fd.get("member") as string) || (activeMember !== "الكل" ? activeMember : "إيمان");
-    const quantity = Number(fd.get("quantity")) || 1;
-    const estimatedPrice = Number(fd.get("estimatedPrice")) || 0;
-    const priority = (fd.get("priority") as string) || "متوسط";
-    const notes = (fd.get("notes") as string)?.trim() || "";
-
-    if (editNeed) {
-      const updated = familyNeeds.map(n => n.id === editNeed.id ? {
-        ...n,
-        title,
-        member,
-        quantity,
-        estimatedPrice,
-        priority,
-        notes
-      } : n);
-      setFamilyNeeds(updated);
-      await syncToFirebase("familyNeeds", updated);
-      toast.success("تم تعديل الاحتياج بنجاح");
-    } else {
-      const newNeed: FamilyMemberNeed = {
-        id: `need-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-        type: "need",
-        title,
-        member,
-        category: "عائلة",
-        quantity,
-        estimatedPrice,
-        priority,
-        notes,
-        status: "pending",
-        createdAt: new Date().toISOString()
-      };
-      const updated = [newNeed, ...familyNeeds];
-      setFamilyNeeds(updated);
-      await syncToFirebase("familyNeeds", updated);
-      toast.success("تمت إضافة الاحتياج إلى النواقص 🛍️");
+    setIsAnalyzingMember(true);
+    try {
+      const profile = await analyzeMemberHealthProfileWithGemini(selectedMember, memberHealthRecords);
+      const nextProfiles = { ...aiProfiles, [selectedMember]: profile };
+      setAiProfiles(nextProfiles);
+      if (setSettings) {
+        const nextSettings = { ...(settings || {}), familyHealthAIProfiles: nextProfiles };
+        setSettings(nextSettings);
+        await syncToFirebase("settings", nextSettings);
+      }
+      toast.success(`تم تحديث التحليل الصحي الذكي والفيتامينات لـ ${selectedMember} 🧠✨`);
+    } catch (err: any) {
+      toast.error(err?.message || "تعذر تشغيل التحليل الذكي حالياً");
+    } finally {
+      setIsAnalyzingMember(false);
     }
-
-    setShowNeedModal(false);
-    setEditNeed(null);
   };
 
-  const handleDeleteNeed = async (id: string) => {
-    if (!(await customConfirm("هل تريد حذف هذا الاحتياج من القائمة؟", { confirmText: "نعم", cancelText: "لا" }))) {
-      return;
-    }
-    const updated = familyNeeds.filter(n => n.id !== id);
-    setFamilyNeeds(updated);
-    await syncToFirebase("familyNeeds", updated);
-    toast.success("تم حذف الاحتياج 🗑️");
-  };
+  // ════════════════════════════════════════════════════════════════
+  // VIEW 1: THE 5 BIG FAMILY MEMBER CARDS (الشاشة الرئيسية للعائلة)
+  // ════════════════════════════════════════════════════════════════
+  if (!selectedMember || !currentMemberDef) {
+    return (
+      <div className="space-y-4">
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) handleAvatarSelected(file);
+            e.target.value = "";
+          }}
+        />
 
-  // Priority color map
-  const priorityColors: Record<string, string> = {
-    "عاجل": "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400 border-rose-300/50",
-    "مهم": "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400 border-amber-300/50",
-    "متوسط": "bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400 border-blue-300/50",
-    "عادي": "bg-gray-100 text-gray-700 dark:bg-zinc-800 dark:text-gray-300 border-gray-300/50"
-  };
+        <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-gray-100 dark:border-zinc-800 shadow-xs">
+          <h2 className="text-base font-black text-gray-900 dark:text-white flex items-center gap-2">
+            <span>👨‍👩‍👧‍👦</span>
+            <span>أفراد العائلة (5)</span>
+          </h2>
+          <p className="text-xs font-bold text-gray-400 mt-0.5">
+            اضغط على أي فرد لفتح ملفه: واجباته، سجله الصحي الذكي، مشترياته ونواقصه، ومسابقاته
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+          {FIVE_MEMBERS.map((m) => {
+            const st = statsByMember[m.name] || { duties: 0, health: 0, needs: 0, purchasesCount: 0 };
+            const avatarUrl = familyAvatars[m.name];
+            return (
+              <div
+                key={m.name}
+                onClick={() => {
+                  setSelectedMember(m.name);
+                  setActiveSubTab("duties");
+                  setHealthSubView("records");
+                }}
+                className="group relative bg-white dark:bg-zinc-900 rounded-[2rem] p-4 border border-gray-200/80 dark:border-zinc-800 hover:border-purple-400 dark:hover:border-purple-500/60 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col items-center text-center active:scale-[0.98]"
+              >
+                {/* زر تغيير صورة الفرد */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    avatarTargetRef.current = m.name;
+                    avatarInputRef.current?.click();
+                  }}
+                  title={`تغيير صورة ${m.name}`}
+                  className="absolute top-3 left-3 w-8 h-8 rounded-xl bg-gray-100 dark:bg-zinc-800 hover:bg-purple-100 dark:hover:bg-purple-950 text-gray-600 dark:text-gray-300 flex items-center justify-center shadow-xs transition z-10"
+                >
+                  {uploadingAvatarFor === m.name ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {/* الصورة الكبيرة */}
+                <div className={`w-24 h-24 sm:w-28 sm:h-28 rounded-[1.8rem] overflow-hidden bg-gradient-to-br ${m.gradient} ring-4 ${m.ring} flex items-center justify-center shadow-lg mb-3 group-hover:scale-105 transition-transform`}>
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt={m.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-5xl select-none">{m.emoji}</span>
+                  )}
+                </div>
+
+                {/* الاسم والدور */}
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-lg font-black text-gray-900 dark:text-white">{m.name}</h3>
+                  {m.hasCycle && <span className="text-sm" title="صحة المرأة">🌸</span>}
+                </div>
+                <span className="text-[11px] font-bold text-gray-400 mb-3">{m.role}</span>
+
+                {/* شارات مختصرة */}
+                <div className="w-full grid grid-cols-3 gap-1 pt-2 border-t border-gray-100 dark:border-zinc-800 text-[10px] font-black">
+                  <div className="rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 py-1">
+                    🎯 {st.duties}
+                  </div>
+                  <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 py-1">
+                    🩺 {st.health}
+                  </div>
+                  <div className="rounded-xl bg-pink-50 dark:bg-pink-950/40 text-pink-700 dark:text-pink-300 py-1">
+                    🛍️ {st.needs}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // ════════════════════════════════════════════════════════════════
+  // VIEW 2: SELECTED MEMBER PROFILE WORKSPACE
+  // ════════════════════════════════════════════════════════════════
+  const avatarUrl = familyAvatars[selectedMember];
 
   return (
     <div className="space-y-4">
-      {/* Hidden file inputs for Camera & Gallery Health scanning */}
+      {/* Hidden inputs */}
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleAvatarSelected(file);
+          e.target.value = "";
+        }}
+      />
       <input
         ref={cameraInputRef}
         type="file"
         accept="image/*"
         capture="environment"
         className="hidden"
-        onChange={e => {
+        onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) handleHealthImageSelected(file);
+          e.target.value = "";
         }}
       />
       <input
@@ -542,73 +761,98 @@ export default function FamilySection({
         type="file"
         accept="image/*"
         className="hidden"
-        onChange={e => {
+        onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) handleHealthImageSelected(file);
+          e.target.value = "";
         }}
       />
 
-      {/* ════════════════════════════════════════════════════════════════
-          1. FAMILY MEMBERS RIBBON (شريط أفراد العائلة)
-      ════════════════════════════════════════════════════════════════ */}
-      <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-3 shadow-xs">
-        <div className="flex items-center justify-between gap-2 mb-2 px-1">
-          <div className="flex items-center gap-2">
-            <span className="text-base">👨‍👩‍👧‍👦</span>
-            <h3 className="font-black text-gray-900 dark:text-white text-sm">
-              أفراد العائلة
-            </h3>
-            <span className="text-[10px] font-bold text-gray-400 dark:text-gray-500">
-              اختر الفرد لعرض واجباته، صحته، مشترياته، نواقصه، ومسابقاته
-            </span>
+      {/* AI Scanning overlay */}
+      {isScanningHealth && (
+        <div className="fixed inset-0 z-[150] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 max-w-xs w-full text-center space-y-3 shadow-2xl border border-teal-200 dark:border-teal-800">
+            <Loader2 className="w-10 h-10 animate-spin text-teal-500 mx-auto" />
+            <p className="text-sm font-black text-gray-900 dark:text-white">{scanHealthStatus || "جاري القراءة بالذكاء الاصطناعي..."}</p>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Top Profile Header + Back to 5 Cards ─── */}
+      <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-gray-200/80 dark:border-zinc-800 shadow-xs space-y-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSelectedMember(null)}
+              className="w-10 h-10 rounded-2xl bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 flex items-center justify-center shrink-0 transition active:scale-95"
+              title="العودة لأفراد العائلة"
+            >
+              <ArrowRight className="w-5 h-5 text-gray-700 dark:text-gray-200" />
+            </button>
+
+            <div
+              onClick={() => {
+                avatarTargetRef.current = selectedMember;
+                avatarInputRef.current?.click();
+              }}
+              className={`relative w-14 h-14 rounded-2xl overflow-hidden bg-gradient-to-br ${currentMemberDef.gradient} flex items-center justify-center shadow-md shrink-0 cursor-pointer`}
+              title="اضغط لتغيير الصورة"
+            >
+              {avatarUrl ? (
+                <img src={avatarUrl} alt={selectedMember} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-3xl">{currentMemberDef.emoji}</span>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-lg font-black text-gray-900 dark:text-white truncate">{selectedMember}</h2>
+                {currentMemberDef.hasCycle && <span className="text-sm">🌸</span>}
+              </div>
+              <p className="text-[11px] font-bold text-gray-400">
+                الواجبات • السجل الصحي الذكي • المشتريات والنواقص • المسابقات
+              </p>
+            </div>
           </div>
 
-          {/* Quick AI Health Scan Shortcut */}
+          {/* Quick switch between the 5 members */}
           <button
             type="button"
-            onClick={() => cameraInputRef.current?.click()}
-            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white text-xs font-black shadow-xs active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-            title="تصوير سونار أو علاج وقراءته بالذكاء الاصطناعي"
+            onClick={() => setSelectedMember(null)}
+            className="px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 text-xs font-black shrink-0"
           >
-            <Camera className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">مسح سونار أو علاج 🧠📸</span>
-            <span className="sm:hidden">مسح صحي 📸</span>
+            الأفراد (5)
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-center gap-2 pt-1">
-          {FAMILY_MEMBERS_LIST.map(m => {
-            const isSelected = activeMember === m.name;
-            const stats = memberStats[m.name] || { duties: 0, health: 0, purchases: 0, needs: 0 };
-            const hasPending = stats.duties > 0 || stats.needs > 0;
-
+        {/* ─── THE 4 CLEAN PROFILE TABS ─── */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          {[
+            { key: "duties" as const, label: "الواجبات", icon: Target, count: memberDuties.filter((d) => d.status === "pending").length, active: "from-violet-600 to-indigo-600" },
+            { key: "health" as const, label: "السجل الصحي", icon: Stethoscope, count: memberHealthRecords.length, active: "from-teal-600 to-emerald-600" },
+            { key: "shopping" as const, label: "المشتريات والنواقص", icon: ShoppingCart, count: memberNeeds.filter((n) => n.status === "pending").length, active: "from-pink-600 to-rose-600" },
+            { key: "competitions" as const, label: "المسابقات والجوائز", icon: Trophy, count: 0, active: "from-amber-500 to-orange-500" },
+          ].map((tab) => {
+            const on = activeSubTab === tab.key;
+            const Icon = tab.icon;
             return (
               <button
-                key={m.name}
+                key={tab.key}
                 type="button"
-                onClick={() => {
-                  setActiveMember(m.name);
-                  if (m.hasCycle && activeSubTab === "health") {
-                    setHealthSubView("records");
-                  }
-                }}
-                className={`px-3.5 py-2.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer relative ${
-                  isSelected
-                    ? "bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white shadow-md shadow-indigo-500/25 scale-[1.02]"
-                    : "bg-gray-50 dark:bg-zinc-800/70 text-gray-700 dark:text-gray-300 border border-gray-200/80 dark:border-zinc-700/80 hover:border-indigo-300"
+                onClick={() => setActiveSubTab(tab.key)}
+                className={`py-2.5 px-3 rounded-2xl font-black text-xs transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  on
+                    ? `bg-gradient-to-r ${tab.active} text-white shadow-md`
+                    : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-700"
                 }`}
               >
-                <span className="text-lg">{m.emoji}</span>
-                <span className="text-xs sm:text-sm">{m.name}</span>
-                {m.hasCycle && (
-                  <span className="text-xs" title="مفعل لها ركن صحة ودورة المرأة">🌸</span>
-                )}
-                {hasPending && (
-                  <span className={`w-2 h-2 rounded-full ${isSelected ? "bg-amber-300" : "bg-rose-500"}`} />
-                )}
-                {stats.health > 0 && (
-                  <span className={`text-[9px] font-black px-1.5 py-0.2 rounded-full ${isSelected ? "bg-white/20 text-white" : "bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300"}`} title="سجلات صحية وسونار">
-                    {stats.health} 🩺
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+                {tab.count > 0 && (
+                  <span className={`text-[10px] px-1.5 rounded-full ${on ? "bg-white/25 text-white" : "bg-gray-200 dark:bg-zinc-700"}`}>
+                    {tab.count}
                   </span>
                 )}
               </button>
@@ -618,292 +862,454 @@ export default function FamilySection({
       </div>
 
       {/* ════════════════════════════════════════════════════════════════
-          2. MEMBER PROFILE CARD & THE 5 SECTIONS NAVIGATION
+          TAB 1: الواجبات والمهام (مع وقت التنبيه المسرحي)
       ════════════════════════════════════════════════════════════════ */}
-      <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-4 shadow-xs">
-        {/* Header: Member identity + Quick counters */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-gray-100 dark:border-zinc-800">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500/20 to-purple-500/20 border border-indigo-500/30 flex items-center justify-center text-2xl shadow-xs">
-              {FAMILY_MEMBERS_LIST.find(m => m.name === activeMember)?.emoji || "👤"}
+      {activeSubTab === "duties" && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between bg-white dark:bg-zinc-900 rounded-2xl p-3 border border-gray-100 dark:border-zinc-800">
+            <div className="text-xs font-black text-gray-800 dark:text-white flex items-center gap-1.5">
+              <BellRing className="w-4 h-4 text-violet-500" />
+              <span>مهام وواجبات {selectedMember} (بإشعار مسرحي في وقتها)</span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-black text-gray-900 dark:text-white">
-                  {isViewingAll ? "جميع أفراد العائلة" : `ملف: ${activeMember}`}
-                </h2>
-                {["إيمان", "رقية"].includes(activeMember) && (
-                  <span className="text-[10px] font-black bg-pink-100 dark:bg-pink-950 text-pink-700 dark:text-pink-300 px-2 py-0.5 rounded-full border border-pink-200 dark:border-pink-800/50">
-                    ركن صحة ودورة المرأة 🌸
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-gray-400 font-bold mt-0.5">
-                إدارة متكاملة: الواجبات، السجلات الطبية والسونار، المشتريات، النواقص، والتحديات
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditDuty(null);
+                setShowDutyModal(true);
+              }}
+              className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>مهمة جديدة</span>
+            </button>
           </div>
 
-          {/* Member Metric Badges */}
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <div className="px-3 py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 font-bold border border-violet-200/60 dark:border-violet-800/40 flex items-center gap-1.5">
-              <span>🎯 الواجبات:</span>
-              <span className="font-black">{memberDuties.filter(d => d.status === "pending").length} مطلوبة</span>
+          {memberDuties.length === 0 ? (
+            <div className="bg-white dark:bg-zinc-900 rounded-3xl p-8 text-center border border-gray-100 dark:border-zinc-800">
+              <span className="text-4xl block mb-2">🎯</span>
+              <p className="text-xs font-bold text-gray-400">لا توجد واجبات مسجلة لـ {selectedMember}</p>
             </div>
-            <div className="px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 font-bold border border-teal-200/60 dark:border-teal-800/40 flex items-center gap-1.5">
-              <span>🏥 الصحة:</span>
-              <span className="font-black">{memberHealthRecords.length} سجل طبي</span>
+          ) : (
+            <div className="space-y-2">
+              {memberDuties.map((duty) => {
+                const done = duty.status === "completed";
+                return (
+                  <div
+                    key={duty.id}
+                    className={`bg-white dark:bg-zinc-900 rounded-2xl p-3.5 border transition flex items-start justify-between gap-3 ${
+                      done ? "border-emerald-200 dark:border-emerald-900/40 opacity-65" : "border-gray-200/80 dark:border-zinc-800 shadow-xs"
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDuty(duty)}
+                        className={`mt-0.5 w-6 h-6 rounded-xl flex items-center justify-center border-2 shrink-0 transition ${
+                          done ? "bg-emerald-500 border-emerald-500 text-white" : "border-violet-400 hover:bg-violet-50"
+                        }`}
+                      >
+                        {done && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                      <div className="min-w-0">
+                        <div className={`text-sm font-black ${done ? "line-through text-gray-400" : "text-gray-900 dark:text-white"}`}>
+                          {duty.title}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+                          {duty.dueDate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">
+                              <Clock className="w-3 h-3" />
+                              {duty.dueDate}
+                              {duty.dueTime ? ` — ${duty.dueTime}` : ""}
+                            </span>
+                          )}
+                          {duty.priority && (
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                              {duty.priority}
+                            </span>
+                          )}
+                        </div>
+                        {duty.notes && <p className="text-[11px] font-bold text-gray-500 mt-1">{duty.notes}</p>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditDuty(duty);
+                          setShowDutyModal(true);
+                        }}
+                        className="p-1.5 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-500 hover:text-blue-600"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFamilyItem(duty.id)}
+                        className="p-1.5 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-500 hover:text-rose-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/60 dark:border-emerald-800/40 flex items-center gap-1.5">
-              <span>💳 المشتريات:</span>
-              <span className="font-black">{fmt(totalPurchasesSpend)} د.ع</span>
-            </div>
-            <div className="px-3 py-1.5 rounded-xl bg-pink-50 dark:bg-pink-950/40 text-pink-700 dark:text-pink-300 font-bold border border-pink-200/60 dark:border-pink-800/40 flex items-center gap-1.5">
-              <span>🛍️ النواقص:</span>
-              <span className="font-black">{memberNeeds.filter(n => n.status === "pending").length} طلب</span>
-            </div>
-          </div>
+          )}
         </div>
-
-        {/* ─── THE 5 SUB-TABS NAVIGATION ─── */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-3">
-          {/* 1. الواجبات */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("duties")}
-            className={`py-3 px-3 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeSubTab === "duties"
-                ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-500/25"
-                : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-violet-50 hover:text-violet-700 dark:hover:bg-violet-950/30"
-            }`}
-          >
-            <Target className="w-4 h-4" />
-            <span>الواجبات</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeSubTab === "duties" ? "bg-white/20 text-white" : "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"}`}>
-              {memberDuties.filter(d => d.status === "pending").length}
-            </span>
-          </button>
-
-          {/* 2. الصحة (NEW) */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("health")}
-            className={`py-3 px-3 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeSubTab === "health"
-                ? "bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-500/25"
-                : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-teal-50 hover:text-teal-700 dark:hover:bg-teal-950/30"
-            }`}
-          >
-            <Stethoscope className="w-4 h-4" />
-            <span>الصحة والسونار</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeSubTab === "health" ? "bg-white/20 text-white" : "bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300"}`}>
-              {memberHealthRecords.length}
-            </span>
-          </button>
-
-          {/* 3. المشتريات */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("purchases")}
-            className={`py-3 px-3 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeSubTab === "purchases"
-                ? "bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-md shadow-emerald-500/25"
-                : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/30"
-            }`}
-          >
-            <ShoppingCart className="w-4 h-4" />
-            <span>المشتريات</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeSubTab === "purchases" ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"}`}>
-              {memberPurchases.length}
-            </span>
-          </button>
-
-          {/* 4. النواقص */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("needs")}
-            className={`py-3 px-3 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeSubTab === "needs"
-                ? "bg-gradient-to-r from-pink-600 to-rose-600 text-white shadow-md shadow-pink-500/25"
-                : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-pink-50 hover:text-pink-700 dark:hover:bg-pink-950/30"
-            }`}
-          >
-            <ShoppingBag className="w-4 h-4" />
-            <span>النواقص</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeSubTab === "needs" ? "bg-white/20 text-white" : "bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-300"}`}>
-              {memberNeeds.filter(n => n.status === "pending").length}
-            </span>
-          </button>
-
-          {/* 5. المسابقات */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("competitions")}
-            className={`col-span-2 sm:col-span-1 py-3 px-3 rounded-2xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeSubTab === "competitions"
-                ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25"
-                : "bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/30"
-            }`}
-          >
-            <Trophy className="w-4 h-4" />
-            <span>المسابقات</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeSubTab === "competitions" ? "bg-white/20 text-white" : "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"}`}>
-              ⭐
-            </span>
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* ════════════════════════════════════════════════════════════════
-          3. TAB CONTENT WORKSPACES
+          TAB 2: السجل الصحي الذكي (تحاليل، وصفات، سونار، أشعة، أدوية، أمراض + فيتامينات ونصائح AI)
       ════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === "health" && (
+        <div className="space-y-4">
+          {currentMemberDef.hasCycle && (
+            <div className="grid grid-cols-2 gap-2 bg-white dark:bg-zinc-900 p-1.5 rounded-2xl border border-gray-100 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setHealthSubView("records")}
+                className={`py-2 rounded-xl text-xs font-black transition ${
+                  healthSubView === "records" ? "bg-teal-600 text-white shadow-sm" : "text-gray-600 dark:text-gray-300"
+                }`}
+              >
+                🩺 السجل الطبي والتحاليل
+              </button>
+              <button
+                type="button"
+                onClick={() => setHealthSubView("cycle")}
+                className={`py-2 rounded-xl text-xs font-black transition ${
+                  healthSubView === "cycle" ? "bg-pink-600 text-white shadow-sm" : "text-gray-600 dark:text-gray-300"
+                }`}
+              >
+                🌸 متابعة دورة المرأة
+              </button>
+            </div>
+          )}
 
-      {/* ─────────────────────────────────────────────────────────────
-          SECTION A: الواجبات (Duties)
-      ───────────────────────────────────────────────────────────── */}
-      {activeSubTab === "duties" && (() => {
-        const filteredDuties = memberDuties.filter(d => {
-          if (dutyFilter === "pending" && d.status !== "pending") return false;
-          if (dutyFilter === "completed" && d.status === "pending") return false;
-          if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase();
-            return (d.title || "").toLowerCase().includes(q) || (d.notes || "").toLowerCase().includes(q);
-          }
-          return true;
-        });
+          {currentMemberDef.hasCycle && healthSubView === "cycle" ? (
+            <WomenCycleCare currentMember={selectedMember} />
+          ) : (
+            <>
+              {/* 🧠 المستشار الصحي الذكي (فيتامينات + نصائح مخصصة من المرفقات) */}
+              <div className="bg-gradient-to-br from-teal-50 via-emerald-50/60 to-cyan-50/50 dark:from-teal-950/50 dark:via-zinc-900 dark:to-zinc-900 rounded-3xl p-4 border border-teal-200/80 dark:border-teal-800/50 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center shadow-md">
+                      <Brain className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-black text-teal-950 dark:text-teal-200">
+                        المستشار الصحي الذكي لـ {selectedMember}
+                      </h3>
+                      <p className="text-[10px] font-bold text-teal-700/80 dark:text-teal-300/70">
+                        يقرأ التحاليل والوصفات والـسونار والأشعة والأدوية ويقترح الفيتامينات والنصائح
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRunSmartHealthAdvisor}
+                    disabled={isAnalyzingMember}
+                    className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-black flex items-center gap-1.5 shadow-sm active:scale-95 transition"
+                  >
+                    {isAnalyzingMember ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    <span>{isAnalyzingMember ? "جاري التحليل..." : "تحليل شامل بالذكاء 🧠"}</span>
+                  </button>
+                </div>
 
-        return (
-          <div className="space-y-3">
-            {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 p-3 rounded-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
+                {aggregatedHealthInsights.summary && (
+                  <p className="text-xs font-bold text-gray-800 dark:text-gray-200 bg-white/80 dark:bg-zinc-900/70 rounded-2xl p-3 border border-teal-100 dark:border-teal-900/40 leading-relaxed">
+                    {aggregatedHealthInsights.summary}
+                  </p>
+                )}
+
+                {aggregatedHealthInsights.vitamins.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-black text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                      <Pill className="w-3.5 h-3.5" /> الفيتامينات والمكملات المقترحة:
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {aggregatedHealthInsights.vitamins.map((v, i) => (
+                        <div key={i} className="bg-white dark:bg-zinc-900 rounded-2xl p-2.5 border border-emerald-200/70 dark:border-emerald-800/40">
+                          <div className="text-xs font-black text-emerald-700 dark:text-emerald-300">💊 {v.name}</div>
+                          <div className="text-[11px] font-bold text-gray-600 dark:text-gray-300 mt-0.5">{v.reason}</div>
+                          {v.dosage && <div className="text-[10px] font-bold text-teal-600 dark:text-teal-400 mt-0.5">{v.dosage}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {aggregatedHealthInsights.advice.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-xs font-black text-teal-800 dark:text-teal-300">✨ نصائح صحية مخصصة:</div>
+                    <ul className="space-y-1">
+                      {aggregatedHealthInsights.advice.slice(0, 6).map((tip, i) => (
+                        <li key={i} className="text-xs font-bold text-gray-700 dark:text-gray-300 flex items-start gap-1.5">
+                          <span className="text-teal-500 shrink-0">✓</span>
+                          <span>{tip}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {aggregatedHealthInsights.warnings.length > 0 && (
+                  <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 rounded-2xl p-2.5 space-y-1">
+                    <div className="text-[11px] font-black text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                      <ShieldAlert className="w-3.5 h-3.5" /> تنبيهات طبية:
+                    </div>
+                    {aggregatedHealthInsights.warnings.map((w, i) => (
+                      <p key={i} className="text-[11px] font-bold text-amber-900 dark:text-amber-200">• {w}</p>
+                    ))}
+                  </div>
+                )}
+
+                {!aggregatedHealthInsights.summary && aggregatedHealthInsights.vitamins.length === 0 && aggregatedHealthInsights.advice.length === 0 && (
+                  <p className="text-[11px] font-bold text-teal-800/70 dark:text-teal-300/70">
+                    صوّر أو ارفع تحليل دم، وصفة علاجية، سونار، أو أشعة وسيقرأها الذكاء الاصطناعي تلقائياً ويقترح الفيتامينات والنصائح المناسبة لـ {selectedMember}.
+                  </p>
+                )}
+              </div>
+
+              {/* أزرار سحب المرفقات الطبية */}
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="py-2.5 px-2 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-600 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>تصوير طبي 🧠</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="py-2.5 px-2 rounded-2xl bg-white dark:bg-zinc-900 border border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300 text-xs font-black flex items-center justify-center gap-1.5 active:scale-95 transition"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  <span>رفع صورة</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setEditDuty(null);
-                    setShowDutyModal(true);
+                    setHealthImagePreview(null);
+                    setEditHealth({
+                      id: `health_${Date.now()}`,
+                      member: selectedMember,
+                      title: "",
+                      type: "lab",
+                      date: todayStr(),
+                      createdAt: new Date().toISOString(),
+                    });
+                    setShowHealthModal(true);
                   }}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white text-xs font-black shadow-xs active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
+                  className="py-2.5 px-2 rounded-2xl bg-gray-100 dark:bg-zinc-800 text-gray-800 dark:text-gray-200 text-xs font-black flex items-center justify-center gap-1 active:scale-95 transition"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>إضافة واجب جديد 🎯</span>
+                  <span>إدخال يدوي</span>
                 </button>
-
-                {/* Filter Pills */}
-                <div className="flex items-center bg-gray-100 dark:bg-zinc-800 p-1 rounded-xl text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setDutyFilter("all")}
-                    className={`px-3 py-1 rounded-lg transition ${dutyFilter === "all" ? "bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    الكل ({memberDuties.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDutyFilter("pending")}
-                    className={`px-3 py-1 rounded-lg transition ${dutyFilter === "pending" ? "bg-white dark:bg-zinc-700 text-violet-600 dark:text-violet-400 shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    قيد الإنجاز ({memberDuties.filter(d => d.status === "pending").length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDutyFilter("completed")}
-                    className={`px-3 py-1 rounded-lg transition ${dutyFilter === "completed" ? "bg-white dark:bg-zinc-700 text-emerald-600 dark:text-emerald-400 shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    المنجزة ({memberDuties.filter(d => d.status !== "pending").length})
-                  </button>
-                </div>
               </div>
 
-              {/* Search */}
-              <div className="relative min-w-[180px]">
-                <Search className="w-3.5 h-3.5 absolute right-3 top-2.5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="بحث في الواجبات..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full pl-3 pr-8 py-1.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-violet-500/40"
-                />
-              </div>
-            </div>
-
-            {/* Duties List */}
-            {filteredDuties.length === 0 ? (
-              <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-8 text-center">
-                <Target className="w-12 h-12 text-violet-400 mx-auto mb-2 opacity-50" />
-                <p className="font-black text-gray-800 dark:text-gray-200 text-sm">لا توجد واجبات مسجلة حالياً</p>
-                <p className="text-xs text-gray-400 mt-1">اضغط على زر &quot;إضافة واجب جديد&quot; لتسجيل المهام والواجبات المدرسية أو المنزلية</p>
-              </div>
-            ) : (
-              <div className="grid gap-2">
-                {filteredDuties.map(duty => {
-                  const isDone = duty.status === "completed" || duty.status === "available";
+              {/* فلتر أنواع السجلات */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHealthTypeFilter("all")}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-black transition ${
+                    healthTypeFilter === "all" ? "bg-teal-600 text-white" : "bg-white dark:bg-zinc-900 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-zinc-800"
+                  }`}
+                >
+                  الكل ({memberHealthRecords.length})
+                </button>
+                {HEALTH_TYPES.map((ht) => {
+                  const cnt = memberHealthRecords.filter((r) => r.type === ht.key).length;
+                  if (cnt === 0) return null;
                   return (
-                    <div
-                      key={duty.id}
-                      className={`p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 ${
-                        isDone
-                          ? "bg-gray-50/70 dark:bg-zinc-900/40 border-gray-200/60 dark:border-zinc-800/60 opacity-60 hover:opacity-100"
-                          : "bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800 hover:border-violet-300 shadow-xs"
+                    <button
+                      key={ht.key}
+                      type="button"
+                      onClick={() => setHealthTypeFilter(ht.key)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-black transition ${
+                        healthTypeFilter === ht.key ? "bg-teal-600 text-white" : "bg-white dark:bg-zinc-900 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-zinc-800"
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleDutyStatus(duty)}
-                          className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center transition active:scale-90 cursor-pointer ${
-                            isDone
-                              ? "bg-emerald-500 text-white shadow-xs"
-                              : "border-2 border-violet-400 text-transparent hover:text-white hover:bg-violet-500 hover:border-violet-500"
-                          }`}
-                          title={isDone ? "إعادة فتح الواجب" : "تحديد كـ منجز"}
-                        >
-                          <Check className={`w-4 h-4 ${isDone ? "stroke-[3]" : ""}`} />
-                        </button>
+                      {ht.emoji} {ht.label} ({cnt})
+                    </button>
+                  );
+                })}
+              </div>
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`font-black text-xs sm:text-sm ${isDone ? "line-through text-gray-400" : "text-gray-900 dark:text-white"}`}>
-                              {duty.title}
-                            </span>
-                            {isViewingAll && (
-                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
-                                {duty.member}
-                              </span>
-                            )}
-                            {duty.priority && (
-                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${priorityColors[duty.priority] || priorityColors["متوسط"]}`}>
-                                {duty.priority}
-                              </span>
-                            )}
+              {/* قائمة السجلات الصحية */}
+              {memberHealthRecords.filter((r) => healthTypeFilter === "all" || r.type === healthTypeFilter).length === 0 ? (
+                <div className="bg-white dark:bg-zinc-900 rounded-3xl p-8 text-center border border-gray-100 dark:border-zinc-800">
+                  <span className="text-4xl block mb-2">🩺</span>
+                  <p className="text-xs font-bold text-gray-400">لا توجد سجلات طبية مسجلة لـ {selectedMember} بعد</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {memberHealthRecords
+                    .filter((r) => healthTypeFilter === "all" || r.type === healthTypeFilter)
+                    .map((rec) => {
+                      const tInfo = HEALTH_TYPES.find((t) => t.key === rec.type) || HEALTH_TYPES[7];
+                      return (
+                        <div key={rec.id} className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-gray-200/80 dark:border-zinc-800 shadow-xs space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300">
+                                  {tInfo.emoji} {rec.typeNameArabic || tInfo.label}
+                                </span>
+                                <span className="text-[10px] font-bold text-gray-400">{rec.date}</span>
+                              </div>
+                              <h4 className="text-sm font-black text-gray-900 dark:text-white mt-1">{rec.title}</h4>
+                              {rec.doctorOrClinic && (
+                                <p className="text-[11px] font-bold text-gray-500">🏥 {rec.doctorOrClinic}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {rec.imageUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxImage({ url: rec.imageUrl!, title: rec.title })}
+                                  className="p-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300"
+                                  title="عرض الصورة"
+                                >
+                                  <ImageIcon className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditHealth(rec);
+                                  setHealthImagePreview(null);
+                                  setShowHealthModal(true);
+                                }}
+                                className="p-1.5 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-500"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteHealthRecord(rec.id)}
+                                className="p-1.5 rounded-lg bg-gray-100 dark:bg-zinc-800 text-rose-500"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          {duty.notes && (
-                            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-                              📝 {duty.notes}
+
+                          {rec.diagnosisOrReason && (
+                            <p className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                              <span className="text-teal-600 dark:text-teal-400">التشخيص:</span> {rec.diagnosisOrReason}
                             </p>
                           )}
-                        </div>
-                      </div>
+                          {rec.findings && (
+                            <p className="text-xs font-bold text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-zinc-800/60 p-2.5 rounded-xl">
+                              {rec.findings}
+                            </p>
+                          )}
 
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditDuty(duty);
-                            setShowDutyModal(true);
-                          }}
-                          className="p-1.5 text-gray-400 hover:text-violet-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-                          title="تعديل"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteDuty(duty.id)}
-                          className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-                          title="حذف"
-                        >
+                          {rec.labValues && rec.labValues.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                              {rec.labValues.map((lv, i) => (
+                                <div key={i} className="rounded-xl px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-800 border border-slate-100 dark:border-zinc-700 text-[11px]">
+                                  <div className="font-bold text-gray-500 truncate">{lv.name}</div>
+                                  <div className={`font-black ${lv.status === "high" || lv.status === "low" ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                    {lv.value} {lv.unit || ""}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {rec.medications && rec.medications.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-black text-indigo-600 dark:text-indigo-400">💊 الأدوية:</div>
+                              {rec.medications.map((med, i) => (
+                                <div key={i} className="text-[11px] font-bold bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl px-2.5 py-1.5 text-gray-800 dark:text-gray-200">
+                                  {med.name} {med.dosage ? `• ${med.dosage}` : ""} {med.duration ? `(${med.duration})` : ""}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {((rec.diseases && rec.diseases.length > 0) || (rec.symptoms && rec.symptoms.length > 0)) && (
+                            <div className="flex flex-wrap gap-1">
+                              {rec.diseases?.map((d, i) => (
+                                <span key={`d-${i}`} className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
+                                  🤒 {d}
+                                </span>
+                              ))}
+                              {rec.symptoms?.map((s, i) => (
+                                <span key={`s-${i}`} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
+                                  • {s}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          TAB 3: المشتريات والنواقص (مشتريات من المصاريف + إضافة مباشرة + النواقص)
+      ════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === "shopping" && (
+        <div className="space-y-4">
+          {/* أ) النواقص والاحتياجات */}
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-gray-200/80 dark:border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-1.5">
+                <ShoppingBag className="w-4 h-4 text-pink-500" />
+                <span>نواقص واحتياجات {selectedMember}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditNeed(null);
+                  setShowNeedModal(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-black flex items-center gap-1 active:scale-95 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة ناقص</span>
+              </button>
+            </div>
+
+            {memberNeeds.length === 0 ? (
+              <p className="text-xs font-bold text-gray-400 text-center py-3">لا توجد نواقص معلقة لـ {selectedMember}</p>
+            ) : (
+              <div className="space-y-2">
+                {memberNeeds.map((need) => {
+                  const done = need.status !== "pending";
+                  return (
+                    <div key={need.id} className={`flex items-center justify-between gap-2 p-3 rounded-2xl border ${done ? "bg-gray-50 dark:bg-zinc-800/40 border-gray-100 dark:border-zinc-800 opacity-60" : "bg-pink-50/40 dark:bg-pink-950/15 border-pink-100 dark:border-pink-900/30"}`}>
+                      <div className="min-w-0">
+                        <div className={`text-xs font-black ${done ? "line-through text-gray-400" : "text-gray-900 dark:text-white"}`}>{need.title}</div>
+                        {(need.estimatedPrice || 0) > 0 && (
+                          <div className="text-[11px] font-bold text-pink-600 dark:text-pink-400">{fmt(need.estimatedPrice || 0)} د.ع</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!done && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkNeedBought(need)}
+                            className="px-2.5 py-1 rounded-xl bg-emerald-500 text-white text-[10px] font-black"
+                          >
+                            تم الشراء ✅
+                          </button>
+                        )}
+                        <button type="button" onClick={() => handleDeleteFamilyItem(need.id)} className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -913,1309 +1319,225 @@ export default function FamilySection({
               </div>
             )}
           </div>
-        );
-      })()}
 
-      {/* ─────────────────────────────────────────────────────────────
-          SECTION B: الصحة والسونار (Health & Medical Records)
-      ───────────────────────────────────────────────────────────── */}
-      {activeSubTab === "health" && (() => {
-        const isWomenCycleEligible = ["إيمان", "رقية"].includes(activeMember);
-
-        // Filter health records
-        const filteredHealth = memberHealthRecords.filter(h => {
-          if (healthTypeFilter !== "all" && h.type !== healthTypeFilter) return false;
-          if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase();
-            return (
-              (h.title || "").toLowerCase().includes(q) ||
-              (h.doctorOrClinic || "").toLowerCase().includes(q) ||
-              (h.diagnosisOrReason || "").toLowerCase().includes(q) ||
-              (h.notes || "").toLowerCase().includes(q)
-            );
-          }
-          return true;
-        });
-
-        return (
-          <div className="space-y-3">
-            {/* Sub-view switcher for Iman & Ruqaya (السجلات الطبية مقابل دورة المرأة) */}
-            {isWomenCycleEligible ? (
-              <div className="flex items-center justify-between gap-2 p-1.5 bg-pink-50/60 dark:bg-pink-950/20 border border-pink-200/60 dark:border-pink-900/30 rounded-2xl">
-                <div className="flex items-center gap-2">
-                  <Flower2 className="w-4 h-4 text-pink-500" />
-                  <span className="font-black text-xs text-pink-900 dark:text-pink-200">
-                    رعاية صحة {activeMember}
-                  </span>
-                </div>
-                <div className="flex items-center bg-white dark:bg-zinc-900 p-1 rounded-xl border border-pink-200/50 dark:border-pink-900/40 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setHealthSubView("records")}
-                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                      healthSubView === "records"
-                        ? "bg-teal-500 text-white font-black shadow-xs"
-                        : "text-gray-600 dark:text-gray-300 hover:text-teal-600"
-                    }`}
-                  >
-                    🩺 السجلات والسونار والعلاج ({memberHealthRecords.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHealthSubView("cycle")}
-                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                      healthSubView === "cycle"
-                        ? "bg-pink-500 text-white font-black shadow-xs"
-                        : "text-gray-600 dark:text-gray-300 hover:text-pink-600"
-                    }`}
-                  >
-                    🌸 ركن الدورة الشهرية
-                  </button>
-                </div>
+          {/* ب) المشتريات (من المصاريف + إضافة مباشرة) */}
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-gray-200/80 dark:border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-gray-900 dark:text-white flex items-center gap-1.5">
+                  <ShoppingCart className="w-4 h-4 text-emerald-500" />
+                  <span>مشتريات {selectedMember}</span>
+                </h3>
+                <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  الإجمالي: {fmt(totalPurchasesSpend)} د.ع ({memberPurchases.length} عملية)
+                </p>
               </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 p-2 bg-pink-50/50 dark:bg-pink-950/20 border border-pink-200/50 dark:border-pink-900/30 rounded-2xl">
-                <div className="flex items-center gap-2">
-                  <Flower2 className="w-4 h-4 text-pink-500" />
-                  <span className="font-black text-xs text-pink-900 dark:text-pink-200">
-                    ركن العناية والدورة الشهرية (إيمان ورقية)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveMember("إيمان");
-                    setHealthSubView("cycle");
-                  }}
-                  className="px-3 py-1 rounded-xl bg-pink-500 hover:bg-pink-600 text-white text-xs font-black shadow-xs transition cursor-pointer flex items-center gap-1"
-                >
-                  <span>🌸 فتح ركن العناية الشهرية</span>
-                </button>
-              </div>
-            )}
-
-            {/* If Women Cycle Sub-view is selected for Iman or Ruqaya */}
-            {healthSubView === "cycle" ? (
-              <div className="animate-in fade-in duration-300">
-                <WomenCycleCare
-                  currentMember={activeMember === "رقية" ? "رقية" : "إيمان"}
-                  onMemberChange={m => {
-                    setActiveMember(m);
-                    setHealthSubView("cycle");
-                  }}
-                />
-              </div>
-            ) : (
-              <>
-                {/* Health Action Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 p-3 rounded-2xl">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {/* Camera AI Scan */}
-                    <button
-                      type="button"
-                      onClick={() => cameraInputRef.current?.click()}
-                      disabled={isScanningHealth}
-                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:opacity-95 text-white text-xs font-black shadow-xs active:scale-95 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      {isScanningHealth ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>جاري الفحص بالذكاء الاصطناعي...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Camera className="w-4 h-4" />
-                          <span>تصوير سونار أو علاج بالكاميرا 🧠📸</span>
-                        </>
-                      )}
-                    </button>
-
-                    {/* Gallery AI Upload */}
-                    <button
-                      type="button"
-                      onClick={() => galleryInputRef.current?.click()}
-                      disabled={isScanningHealth}
-                      className="px-3.5 py-2 rounded-xl bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 text-xs font-black shadow-xs active:scale-95 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                      <span>من الاستوديو 🖼️</span>
-                    </button>
-
-                    {/* Manual Entry */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditHealth({
-                          id: `health-${Date.now()}`,
-                          member: activeMember !== "الكل" ? activeMember : "إيمان",
-                          title: "",
-                          type: "sonar",
-                          date: new Date().toISOString().split("T")[0],
-                          createdAt: new Date().toISOString()
-                        });
-                        setHealthImagePreview(null);
-                        setShowHealthModal(true);
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-200 hover:bg-gray-200 text-xs font-black transition flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>إدخال يدوي</span>
-                    </button>
-                  </div>
-
-                  {/* Filter Pills */}
-                  <div className="flex items-center gap-1 flex-wrap text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setHealthTypeFilter("all")}
-                      className={`px-2.5 py-1 rounded-lg transition ${healthTypeFilter === "all" ? "bg-teal-500 text-white font-black" : "bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300"}`}
-                    >
-                      الكل ({memberHealthRecords.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHealthTypeFilter("sonar")}
-                      className={`px-2.5 py-1 rounded-lg transition ${healthTypeFilter === "sonar" ? "bg-teal-500 text-white font-black" : "bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300"}`}
-                    >
-                      🩺 سونار ({memberHealthRecords.filter(h => h.type === "sonar").length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHealthTypeFilter("medication")}
-                      className={`px-2.5 py-1 rounded-lg transition ${healthTypeFilter === "medication" ? "bg-teal-500 text-white font-black" : "bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300"}`}
-                    >
-                      💊 علاج وأدوية ({memberHealthRecords.filter(h => h.type === "medication").length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHealthTypeFilter("lab")}
-                      className={`px-2.5 py-1 rounded-lg transition ${healthTypeFilter === "lab" ? "bg-teal-500 text-white font-black" : "bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300"}`}
-                    >
-                      🧪 تحاليل ({memberHealthRecords.filter(h => h.type === "lab").length})
-                    </button>
-                  </div>
-                </div>
-
-                {/* AI Scanning progress alert */}
-                {isScanningHealth && (
-                  <div className="p-4 rounded-2xl bg-gradient-to-r from-teal-500/10 via-emerald-500/10 to-cyan-500/10 border border-teal-500/30 flex items-center gap-3 animate-pulse">
-                    <Loader2 className="w-5 h-5 text-teal-600 animate-spin" />
-                    <div>
-                      <p className="font-black text-teal-900 dark:text-teal-200 text-xs sm:text-sm">
-                        {scanHealthStatus || "جاري مسح السونار أو العلاج بالذكاء الاصطناعي 🧠..."}
-                      </p>
-                      <p className="text-[11px] text-teal-700/80 dark:text-teal-400 mt-0.5">
-                        يتم استخراج اسم الطبيب، التشخيص، تفاصيل السونار، وجدول الأدوية بدقة وتجهيز الصورة للأرشفة
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Health Records List */}
-                {filteredHealth.length === 0 ? (
-                  <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-8 text-center">
-                    <Stethoscope className="w-12 h-12 text-teal-400 mx-auto mb-2 opacity-50" />
-                    <p className="font-black text-gray-800 dark:text-gray-200 text-sm">لا توجد سجلات صحية أو سونار بعد</p>
-                    <p className="text-xs text-gray-400 mt-1 max-w-md mx-auto">
-                      يمكنك تصوير تقرير السونار، أو راشيتة العلاج، أو علبة الدواء بالكاميرا، وسيقوم الذكاء الاصطناعي بقراءتها وتفريغها تلقائياً مع حفظ الصورة للرجوع إليها مستقبلاً.
-                    </p>
-                    <div className="flex justify-center gap-2 mt-4">
-                      <button
-                        type="button"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black shadow-xs flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Camera className="w-4 h-4" />
-                        <span>تصوير سونار أو علاج الآن 📸</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid gap-3">
-                    {filteredHealth.map(record => {
-                      const typeBadge = {
-                        sonar: { label: "سونار", icon: "🩺", color: "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border-teal-200" },
-                        medication: { label: "علاج وأدوية", icon: "💊", color: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-200" },
-                        lab: { label: "تحليل مختبري", icon: "🧪", color: "bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300 border-purple-200" },
-                        report: { label: "تقرير واستشارة", icon: "📋", color: "bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300 border-blue-200" },
-                        other: { label: "سجل صحي", icon: "🏥", color: "bg-gray-100 text-gray-800 dark:bg-zinc-800 dark:text-gray-300 border-gray-200" }
-                      }[record.type] || { label: "سجل صحي", icon: "🏥", color: "bg-gray-100 text-gray-800 border-gray-200" };
-
-                      return (
-                        <div
-                          key={record.id}
-                          className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-4 shadow-xs hover:border-teal-300 transition-all"
-                        >
-                          <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
-                            {/* Left: Thumbnail if image attached */}
-                            <div className="flex items-start gap-3 w-full sm:w-auto flex-1 min-w-0">
-                              {record.imageUrl && (
-                                <div
-                                  onClick={() => handleOpenLightbox(record.imageUrl!, record.title, record.id)}
-                                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 flex-shrink-0 cursor-pointer relative group shadow-xs"
-                                  title="انقر لتكبير ومعاينة الصورة كاملة"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={record.imageUrl}
-                                    alt={record.title}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition"
-                                  />
-                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
-                                    <ZoomIn className="w-5 h-5" />
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Details */}
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${typeBadge.color} flex items-center gap-1`}>
-                                    <span>{typeBadge.icon}</span>
-                                    <span>{typeBadge.label}</span>
-                                  </span>
-
-                                  {isViewingAll && (
-                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
-                                      {record.member}
-                                    </span>
-                                  )}
-
-                                  <span className="text-[10px] font-bold text-gray-400 flex items-center gap-1">
-                                    <Calendar className="w-3 h-3" />
-                                    <span>{record.date}</span>
-                                  </span>
-
-                                  {record.cost && record.cost > 0 && (
-                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                      {fmt(Number(record.cost) || 0)} د.ع
-                                    </span>
-                                  )}
-                                </div>
-
-                                <h4 className="font-black text-gray-900 dark:text-white text-sm sm:text-base mt-1.5">
-                                  {record.title}
-                                </h4>
-
-                                {record.doctorOrClinic && (
-                                  <p className="text-xs font-bold text-gray-600 dark:text-gray-300 flex items-center gap-1.5 mt-1">
-                                    <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                                    <span>{record.doctorOrClinic}</span>
-                                  </p>
-                                )}
-
-                                {record.diagnosisOrReason && (
-                                  <div className="mt-1.5 p-2 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-100 dark:border-zinc-800 text-xs">
-                                    <span className="font-bold text-gray-500 dark:text-gray-400">التشخيص / السبب: </span>
-                                    <span className="font-black text-gray-800 dark:text-gray-200">{record.diagnosisOrReason}</span>
-                                  </div>
-                                )}
-
-                                {record.findings && (
-                                  <p className="text-xs text-gray-600 dark:text-gray-300 mt-1.5 leading-relaxed">
-                                    🔍 <span className="font-bold">نتائج الفحص:</span> {record.findings}
-                                  </p>
-                                )}
-
-                                {/* Medications List if any */}
-                                {record.medications && record.medications.length > 0 && (
-                                  <div className="mt-2.5 pt-2 border-t border-gray-100 dark:border-zinc-800">
-                                    <span className="text-[11px] font-black text-rose-700 dark:text-rose-400 flex items-center gap-1 mb-1.5">
-                                      <Pill className="w-3 h-3" />
-                                      <span>الأدوية الموصوفة ({record.medications.length}):</span>
-                                    </span>
-                                    <div className="grid gap-1.5">
-                                      {record.medications.map((med, mIdx) => (
-                                        <div
-                                          key={mIdx}
-                                          className="p-2 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/30 text-xs flex flex-wrap items-center justify-between gap-1.5"
-                                        >
-                                          <div className="flex items-center gap-1.5 font-black text-gray-900 dark:text-white">
-                                            <span>💊 {med.name}</span>
-                                          </div>
-                                          <div className="flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400">
-                                            {med.dosage && (
-                                              <span className="bg-white dark:bg-zinc-800 px-2 py-0.5 rounded-md font-bold text-gray-700 dark:text-gray-300">
-                                                {med.dosage}
-                                              </span>
-                                            )}
-                                            {med.duration && (
-                                              <span>المدة: {med.duration}</span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {record.instructions && (
-                                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-2 bg-amber-50/60 dark:bg-amber-950/20 p-2 rounded-xl border border-amber-200/50 dark:border-amber-900/30">
-                                    💡 <span className="font-bold">تعليمات:</span> {record.instructions}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Actions */}
-                            <div className="flex sm:flex-col items-center gap-1 self-end sm:self-start">
-                              {record.imageUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenLightbox(record.imageUrl!, record.title, record.id)}
-                                  className="p-2 text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/40 rounded-xl transition cursor-pointer"
-                                  title="معاينة وتكبير صورة السونار أو العلاج"
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditHealth(record);
-                                  setHealthImagePreview(record.imageUrl || null);
-                                  setShowHealthModal(true);
-                                }}
-                                className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-xl transition cursor-pointer"
-                                title="تعديل"
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteHealthRecord(record.id)}
-                                className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition cursor-pointer"
-                                title="حذف"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* ─────────────────────────────────────────────────────────────
-          SECTION C: المشتريات (Purchases)
-      ───────────────────────────────────────────────────────────── */}
-      {activeSubTab === "purchases" && (() => {
-        const filteredPurchases = memberPurchases.filter(p => {
-          if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase();
-            return (p.title || "").toLowerCase().includes(q) || (p.place || "").toLowerCase().includes(q);
-          }
-          return true;
-        });
-
-        return (
-          <div className="space-y-3">
-            {/* Header: Total spend summary */}
-            <div className="bg-gradient-to-r from-emerald-500/10 via-green-500/5 to-teal-500/10 border border-emerald-500/20 p-4 rounded-3xl flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-600 flex items-center justify-center text-xl shadow-xs">
-                  💳
-                </div>
-                <div>
-                  <h4 className="font-black text-gray-900 dark:text-white text-sm sm:text-base">
-                    إجمالي مشتريات ومصاريف {isViewingAll ? "العائلة" : activeMember}
-                  </h4>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    مجموع ما تم شراؤه وتلبيته من مسواك وطلبات ومصاريف شخصية
-                  </p>
-                </div>
-              </div>
-              <div className="text-left">
-                <span className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  {fmt(totalPurchasesSpend)}
-                </span>
-                <span className="text-xs font-bold text-gray-400 mr-1">د.ع</span>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPurchaseAddToExpenses(true);
+                  setShowPurchaseModal(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 active:scale-95 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>مشترى مباشر</span>
+              </button>
             </div>
 
-            {/* Purchases List */}
-            {filteredPurchases.length === 0 ? (
-              <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-8 text-center">
-                <ShoppingCart className="w-12 h-12 text-emerald-400 mx-auto mb-2 opacity-50" />
-                <p className="font-black text-gray-800 dark:text-gray-200 text-sm">لا توجد مشتريات مسجلة بعد</p>
-                <p className="text-xs text-gray-400 mt-1">تظهر هنا تلقائياً المواد والمصاريف الشخصية المسجلة في النظام لهذا الفرد</p>
-              </div>
+            {memberPurchases.length === 0 ? (
+              <p className="text-xs font-bold text-gray-400 text-center py-3">لا توجد مشتريات مسجلة لـ {selectedMember}</p>
             ) : (
-              <div className="grid gap-2">
-                {filteredPurchases.map(p => (
-                  <div
-                    key={p.id}
-                    className="p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 shadow-xs flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-xs sm:text-sm text-gray-900 dark:text-white">
-                          {p.title}
-                        </span>
-                        {isViewingAll && (
-                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300">
-                            {p.member}
-                          </span>
-                        )}
-                        {p.place && (
-                          <span className="text-[10px] font-bold text-gray-500 bg-gray-100 dark:bg-zinc-800 px-2 py-0.5 rounded-md">
-                            🏪 {p.place}
-                          </span>
-                        )}
-                        {p.date && (
-                          <span className="text-[10px] text-gray-400">
-                            📅 {p.date}
-                          </span>
-                        )}
+              <div className="space-y-2">
+                {memberPurchases.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-100 dark:border-zinc-800">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-gray-900 dark:text-white truncate">{p.title}</div>
+                      <div className="text-[10px] font-bold text-gray-400 flex items-center gap-1.5">
+                        <span>{p.date}</span>
+                        <span>•</span>
+                        <span>{p.source === "expense" ? "من المصاريف" : "إضافة مباشرة"}</span>
                       </div>
-
-                      {p.items && p.items.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {p.items.slice(0, 4).map((it, idx) => (
-                            <span key={idx} className="text-[10px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-zinc-800/80 px-1.5 py-0.5 rounded">
-                              {it.name} {it.price ? `(${fmt(Number(it.price) || 0)})` : ""}
-                            </span>
-                          ))}
-                          {p.items.length > 4 && (
-                            <span className="text-[10px] text-gray-400 font-bold">
-                              +{p.items.length - 4} مواد أخرى
-                            </span>
-                          )}
-                        </div>
-                      )}
                     </div>
-
-                    <div className="text-left flex-shrink-0">
-                      <span className="font-black text-xs sm:text-sm text-emerald-600 dark:text-emerald-400">
-                        {fmt(p.amount)}
-                      </span>
-                      <span className="text-[10px] font-bold text-gray-400 mr-1">د.ع</span>
-                    </div>
+                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 shrink-0">{fmt(p.amount)} د.ع</span>
                   </div>
                 ))}
               </div>
             )}
           </div>
-        );
-      })()}
-
-      {/* ─────────────────────────────────────────────────────────────
-          SECTION D: النواقص (Needs / Shortages)
-      ───────────────────────────────────────────────────────────── */}
-      {activeSubTab === "needs" && (() => {
-        const filteredNeeds = memberNeeds.filter(n => {
-          if (needFilter === "pending" && n.status !== "pending") return false;
-          if (needFilter === "completed" && n.status === "pending") return false;
-          if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase();
-            return (n.title || "").toLowerCase().includes(q) || (n.notes || "").toLowerCase().includes(q);
-          }
-          return true;
-        });
-
-        return (
-          <div className="space-y-3">
-            {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 p-3 rounded-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditNeed(null);
-                    setShowNeedModal(true);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-rose-600 hover:opacity-95 text-white text-xs font-black shadow-xs active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>إضافة احتياج جديد 🛍️</span>
-                </button>
-
-                {/* Filter Pills */}
-                <div className="flex items-center bg-gray-100 dark:bg-zinc-800 p-1 rounded-xl text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setNeedFilter("all")}
-                    className={`px-3 py-1 rounded-lg transition ${needFilter === "all" ? "bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    الكل ({memberNeeds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNeedFilter("pending")}
-                    className={`px-3 py-1 rounded-lg transition ${needFilter === "pending" ? "bg-white dark:bg-zinc-700 text-pink-600 dark:text-pink-400 shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    مطلوبة ({memberNeeds.filter(n => n.status === "pending").length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNeedFilter("completed")}
-                    className={`px-3 py-1 rounded-lg transition ${needFilter === "completed" ? "bg-white dark:bg-zinc-700 text-emerald-600 dark:text-emerald-400 shadow-xs font-black" : "text-gray-500"}`}
-                  >
-                    تم توفيرها ({memberNeeds.filter(n => n.status !== "pending").length})
-                  </button>
-                </div>
-              </div>
-
-              {/* Search */}
-              <div className="relative min-w-[180px]">
-                <Search className="w-3.5 h-3.5 absolute right-3 top-2.5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="بحث في النواقص..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full pl-3 pr-8 py-1.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-pink-500/40"
-                />
-              </div>
-            </div>
-
-            {/* Needs List */}
-            {filteredNeeds.length === 0 ? (
-              <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-8 text-center">
-                <ShoppingBag className="w-12 h-12 text-pink-400 mx-auto mb-2 opacity-50" />
-                <p className="font-black text-gray-800 dark:text-gray-200 text-sm">لا توجد نواقص أو طلبات مسجلة</p>
-                <p className="text-xs text-gray-400 mt-1">اضغط على زر &quot;إضافة احتياج جديد&quot; لتسجيل مستلزمات وطلبات هذا الفرد</p>
-              </div>
-            ) : (
-              <div className="grid gap-2">
-                {filteredNeeds.map(need => {
-                  const isDone = need.status === "completed" || need.status === "available";
-                  return (
-                    <div
-                      key={need.id}
-                      className={`p-3.5 rounded-2xl border transition flex items-center justify-between gap-3 ${
-                        isDone
-                          ? "bg-gray-50/70 dark:bg-zinc-900/40 border-gray-200/60 dark:border-zinc-800/60 opacity-60 hover:opacity-100"
-                          : "bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800 hover:border-pink-300 shadow-xs"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleNeedStatus(need)}
-                          className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center transition active:scale-90 cursor-pointer ${
-                            isDone
-                              ? "bg-emerald-500 text-white shadow-xs"
-                              : "border-2 border-pink-400 text-transparent hover:text-white hover:bg-pink-500 hover:border-pink-500"
-                          }`}
-                          title={isDone ? "إعادة فتح الطلب" : "تحديد كـ تم توفيره وشراؤه"}
-                        >
-                          <Check className={`w-4 h-4 ${isDone ? "stroke-[3]" : ""}`} />
-                        </button>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`font-black text-xs sm:text-sm ${isDone ? "line-through text-gray-400" : "text-gray-900 dark:text-white"}`}>
-                              {need.title}
-                            </span>
-                            {need.quantity && need.quantity > 1 && (
-                              <span className="text-[10px] font-black bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300 px-1.5 py-0.5 rounded-md">
-                                ×{need.quantity}
-                              </span>
-                            )}
-                            {isViewingAll && (
-                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
-                                {need.member}
-                              </span>
-                            )}
-                            {need.priority && (
-                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${priorityColors[need.priority] || priorityColors["متوسط"]}`}>
-                                {need.priority}
-                              </span>
-                            )}
-                          </div>
-                          {need.notes && (
-                            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-                              📝 {need.notes}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        {need.estimatedPrice && Number(need.estimatedPrice) > 0 ? (
-                          <span className="font-black text-xs px-2.5 py-1 rounded-xl bg-pink-50 dark:bg-pink-950/50 text-pink-700 dark:text-pink-300 border border-pink-200/50">
-                            <span>{fmt(Number(need.estimatedPrice) || 0)}</span>
-                            <span className="text-[9px] font-bold opacity-75 mr-1">د.ع</span>
-                          </span>
-                        ) : null}
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditNeed(need);
-                              setShowNeedModal(true);
-                            }}
-                            className="p-1.5 text-gray-400 hover:text-pink-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-                            title="تعديل"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteNeed(need.id)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-gray-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-                            title="حذف"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* ─────────────────────────────────────────────────────────────
-          SECTION E: المسابقات (Competitions)
-      ───────────────────────────────────────────────────────────── */}
-      {activeSubTab === "competitions" && (
-        <div className="space-y-4">
-          {/* Member Competition Banner */}
-          <div className="bg-gradient-to-r from-amber-500/10 via-yellow-500/5 to-orange-500/10 border border-amber-500/20 p-4 rounded-3xl">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-600 flex items-center justify-center text-2xl shadow-xs">
-                  🏆
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-black text-gray-900 dark:text-white text-base">
-                      منافسة العائلة الأسبوعية ⭐
-                    </h3>
-                    <span className="text-[10px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 rounded-full">
-                      نقاط وواجبات ومطالعة
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    تحفيز المهام الدراسية، حفظ القرآن، والمطالعة لرقية وقنوت وإيڤا
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowFullCompetition(prev => !prev)}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-xs shadow-sm active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>{showFullCompetition ? "إخفاء لوحة المنافسة ▲" : "عرض لوحة المنافسة التفاعلية 🏆 ▼"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Full Interactive Competition Component */}
-          {showFullCompetition ? (
-            <div className="animate-in fade-in duration-300">
-              <FamilyCompetition />
-            </div>
-          ) : (
-            <div className="bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 rounded-3xl p-6 text-center">
-              <Trophy className="w-14 h-14 text-amber-500 mx-auto mb-2 opacity-80" />
-              <h4 className="font-black text-gray-900 dark:text-white text-base">
-                لوحة منافسة العائلة جاهزة
-              </h4>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 max-w-md mx-auto">
-                انقر على زر &quot;عرض لوحة المنافسة التفاعلية&quot; أعلاه لتسجيل نقاط المطالعة، إضافة أو خصم النقاط، وبدء جولات التحدي الأسبوعية.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowFullCompetition(true)}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs shadow-md shadow-amber-500/25 active:scale-95 transition inline-flex items-center gap-2 cursor-pointer"
-              >
-                <Trophy className="w-4 h-4" />
-                <span>فتح لوحة المنافسة والترتيب 🏆</span>
-              </button>
-            </div>
-          )}
         </div>
       )}
 
       {/* ════════════════════════════════════════════════════════════════
-          4. MODALS (DUTY, NEED, HEALTH, LIGHTBOX)
+          TAB 4: المسابقات والجوائز (للفرد وللعائلة)
       ════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === "competitions" && (
+        <div className="space-y-3">
+          <div className="bg-gradient-to-l from-amber-500 to-orange-500 text-white rounded-3xl p-4 shadow-md">
+            <h3 className="text-base font-black flex items-center gap-2">
+              <Trophy className="w-5 h-5" />
+              <span>مسابقات وجوائز {selectedMember} والعائلة</span>
+            </h3>
+            <p className="text-xs font-bold text-amber-50 mt-0.5">
+              تابع نقاط {selectedMember} وتحديات وجوائز جميع أفراد العائلة
+            </p>
+          </div>
+          <FamilyCompetition />
+        </div>
+      )}
 
-      {/* ─── DUTY MODAL ─── */}
+      {/* ─── MODAL: ADD / EDIT DUTY ─── */}
       {showDutyModal && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-3xl p-6 w-full max-w-md shadow-2xl relative text-right">
-            <button
-              type="button"
-              onClick={() => {
-                setShowDutyModal(false);
-                setEditDuty(null);
-              }}
-              className="absolute left-4 top-4 p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 dark:hover:bg-zinc-800 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-lg font-black text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-              <Target className="w-5 h-5 text-violet-600" />
-              <span>{editDuty ? "تعديل الواجب" : "إضافة واجب جديد 🎯"}</span>
-            </h3>
-
-            <form onSubmit={handleSaveDuty} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  عنوان الواجب أو المهمة *
-                </label>
-                <input
-                  name="title"
-                  type="text"
-                  required
-                  defaultValue={editDuty?.title || ""}
-                  placeholder="مثال: حل واجب الرياضيات ص 42، حفظ سورة الفجر..."
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-violet-500/40"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    فرد العائلة
-                  </label>
-                  <select
-                    name="member"
-                    defaultValue={editDuty?.member || (activeMember !== "الكل" ? activeMember : "رقية")}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-violet-500/40"
-                  >
-                    {FAMILY_MEMBERS_LIST.filter(m => !m.isAll).map(m => (
-                      <option key={m.name} value={m.name}>
-                        {m.emoji} {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    الأهمية
-                  </label>
-                  <select
-                    name="priority"
-                    defaultValue={editDuty?.priority || "مهم"}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-violet-500/40"
-                  >
-                    <option value="عاجل">عاجل 🔴</option>
-                    <option value="مهم">مهم 🟡</option>
-                    <option value="متوسط">متوسط 🔵</option>
-                    <option value="عادي">عادي ⚪</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  ملاحظات أو تفاصيل إضافية
-                </label>
-                <textarea
-                  name="notes"
-                  rows={2}
-                  defaultValue={editDuty?.notes || ""}
-                  placeholder="أي تعليمات أو موعد تسليم..."
-                  className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-violet-500/40"
-                />
-              </div>
-
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="submit"
-                  className="flex-1 py-3 bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-violet-500/25 transition cursor-pointer"
-                >
-                  {editDuty ? "حفظ التعديلات" : "إضافة الواجب 🎯"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDutyModal(false);
-                    setEditDuty(null);
-                  }}
-                  className="px-4 py-3 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 font-bold text-xs rounded-xl hover:bg-gray-200 transition cursor-pointer"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── NEED MODAL ─── */}
-      {showNeedModal && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-3xl p-6 w-full max-w-md shadow-2xl relative text-right">
-            <button
-              type="button"
-              onClick={() => {
-                setShowNeedModal(false);
-                setEditNeed(null);
-              }}
-              className="absolute left-4 top-4 p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 dark:hover:bg-zinc-800 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-lg font-black text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-              <ShoppingBag className="w-5 h-5 text-pink-600" />
-              <span>{editNeed ? "تعديل الاحتياج" : "إضافة احتياج جديد 🛍️"}</span>
-            </h3>
-
-            <form onSubmit={handleSaveNeed} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  اسم الاحتياج أو الطلب *
-                </label>
-                <input
-                  name="title"
-                  type="text"
-                  required
-                  defaultValue={editNeed?.title || ""}
-                  placeholder="مثال: حذاء رياضي، دفتر رسم، فيتامينات..."
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    فرد العائلة
-                  </label>
-                  <select
-                    name="member"
-                    defaultValue={editNeed?.member || (activeMember !== "الكل" ? activeMember : "إيمان")}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                  >
-                    {FAMILY_MEMBERS_LIST.filter(m => !m.isAll).map(m => (
-                      <option key={m.name} value={m.name}>
-                        {m.emoji} {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    الأهمية
-                  </label>
-                  <select
-                    name="priority"
-                    defaultValue={editNeed?.priority || "متوسط"}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                  >
-                    <option value="عاجل">عاجل 🔴</option>
-                    <option value="مهم">مهم 🟡</option>
-                    <option value="متوسط">متوسط 🔵</option>
-                    <option value="عادي">عادي ⚪</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    الكمية
-                  </label>
-                  <input
-                    name="quantity"
-                    type="number"
-                    min="1"
-                    defaultValue={editNeed?.quantity || 1}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    السعر التقديري (د.ع)
-                  </label>
-                  <input
-                    name="estimatedPrice"
-                    type="number"
-                    min="0"
-                    defaultValue={editNeed?.estimatedPrice || ""}
-                    placeholder="0"
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  ملاحظات أو مواصفات
-                </label>
-                <textarea
-                  name="notes"
-                  rows={2}
-                  defaultValue={editNeed?.notes || ""}
-                  placeholder="المقاس، اللون، أو المتجر المفضل..."
-                  className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-pink-500/40"
-                />
-              </div>
-
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="submit"
-                  className="flex-1 py-3 bg-gradient-to-r from-pink-600 to-rose-600 hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-pink-500/25 transition cursor-pointer"
-                >
-                  {editNeed ? "حفظ التعديلات" : "إضافة إلى النواقص 🛍️"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNeedModal(false);
-                    setEditNeed(null);
-                  }}
-                  className="px-4 py-3 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 font-bold text-xs rounded-xl hover:bg-gray-200 transition cursor-pointer"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── HEALTH RECORD MODAL (ADD / EDIT) ─── */}
-      {showHealthModal && editHealth && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in overflow-y-auto">
-          <div className="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-3xl p-6 w-full max-w-xl shadow-2xl relative text-right my-8 max-h-[90vh] overflow-y-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setShowHealthModal(false);
-                setEditHealth(null);
-                setHealthImagePreview(null);
-              }}
-              className="absolute left-4 top-4 p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 dark:hover:bg-zinc-800 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-lg font-black text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-              <Stethoscope className="w-5 h-5 text-teal-600" />
-              <span>تسجيل وتوثيق سجل صحي / سونار / علاج 🏥</span>
-            </h3>
-
-            <form onSubmit={handleSaveHealthRecord} className="space-y-4">
-              {/* Attached Image Preview */}
-              {(healthImagePreview || editHealth.imageUrl) && (
-                <div className="relative rounded-2xl overflow-hidden bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 max-h-48 flex items-center justify-center group">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={healthImagePreview || editHealth.imageUrl}
-                    alt="صورة السونار أو العلاج المرفقة"
-                    className="max-h-48 w-full object-contain"
-                  />
-                  <div className="absolute top-2 left-2 flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenLightbox(healthImagePreview || editHealth.imageUrl!, editHealth.title)}
-                      className="p-1.5 bg-black/60 text-white rounded-lg hover:bg-black/80 transition"
-                      title="تكبير ومعاينة"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHealthImagePreview(null);
-                        setEditHealth({ ...editHealth, imageUrl: undefined });
-                      }}
-                      className="p-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition"
-                      title="إزالة الصورة"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Title & Type */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    عنوان الفحص أو السجل الطبي *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editHealth.title}
-                    onChange={e => setEditHealth({ ...editHealth, title: e.target.value })}
-                    placeholder="مثال: سونار بطن وحوض، راشيتة علاج التهاب، فحص دم..."
-                    className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    نوع السجل
-                  </label>
-                  <select
-                    value={editHealth.type}
-                    onChange={e => setEditHealth({ ...editHealth, type: e.target.value as any })}
-                    className="w-full px-3 py-2.5 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  >
-                    <option value="sonar">🩺 سونار</option>
-                    <option value="medication">💊 علاج وأدوية</option>
-                    <option value="lab">🧪 تحليل مختبري</option>
-                    <option value="report">📋 تقرير واستشارة</option>
-                    <option value="other">🏥 أخرى</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Member & Date & Cost */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    فرد العائلة *
-                  </label>
-                  <select
-                    value={editHealth.member}
-                    onChange={e => setEditHealth({ ...editHealth, member: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  >
-                    {FAMILY_MEMBERS_LIST.filter(m => !m.isAll).map(m => (
-                      <option key={m.name} value={m.name}>
-                        {m.emoji} {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    تاريخ الفحص / الزيارة
-                  </label>
-                  <input
-                    type="date"
-                    value={editHealth.date}
-                    onChange={e => setEditHealth({ ...editHealth, date: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    التكلفة / الكشفية (د.ع)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={editHealth.cost || ""}
-                    onChange={e => setEditHealth({ ...editHealth, cost: Number(e.target.value) || undefined })}
-                    placeholder="0"
-                    className="w-full px-3 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  />
-                </div>
-              </div>
-
-              {/* Doctor / Clinic & Diagnosis */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    اسم الطبيب أو العيادة أو المستشفى
-                  </label>
-                  <input
-                    type="text"
-                    value={editHealth.doctorOrClinic || ""}
-                    onChange={e => setEditHealth({ ...editHealth, doctorOrClinic: e.target.value })}
-                    placeholder="مثال: د. علي النداوي / مجمع النور الطبي"
-                    className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                    التشخيص أو سبب المراجعة
-                  </label>
-                  <input
-                    type="text"
-                    value={editHealth.diagnosisOrReason || ""}
-                    onChange={e => setEditHealth({ ...editHealth, diagnosisOrReason: e.target.value })}
-                    placeholder="مثال: التهاب لوزتين حاد، متابعة حمل أسبوع 18..."
-                    className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                  />
-                </div>
-              </div>
-
-              {/* Findings or Sonar Report */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  نتائج السونار / التقرير الطبي
-                </label>
-                <textarea
-                  rows={2}
-                  value={editHealth.findings || ""}
-                  onChange={e => setEditHealth({ ...editHealth, findings: e.target.value })}
-                  placeholder="ما سجله الطبيب في تقرير السونار أو الفحص..."
-                  className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                />
-              </div>
-
-              {/* Dynamic Medications List */}
-              <div className="pt-2 border-t border-gray-100 dark:border-zinc-800">
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-black text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
-                    <Pill className="w-3.5 h-3.5" />
-                    <span>قائمة الأدوية والعلاجات الموصوفة</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const current = editHealth.medications || [];
-                      setEditHealth({
-                        ...editHealth,
-                        medications: [...current, { name: "", dosage: "", duration: "", notes: "" }]
-                      });
-                    }}
-                    className="text-xs font-bold text-teal-600 hover:text-teal-700 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>إضافة دواء</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {(editHealth.medications || []).map((med, idx) => (
-                    <div key={idx} className="p-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/80 border border-gray-200 dark:border-zinc-700 flex items-start gap-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
-                        <input
-                          type="text"
-                          placeholder="اسم الدواء والعيار *"
-                          value={med.name}
-                          onChange={e => {
-                            const updated = [...(editHealth.medications || [])];
-                            updated[idx].name = e.target.value;
-                            setEditHealth({ ...editHealth, medications: updated });
-                          }}
-                          className="px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg text-xs font-bold"
-                        />
-                        <input
-                          type="text"
-                          placeholder="الجرعة (مثال: حبة مرتين يومياً)"
-                          value={med.dosage || ""}
-                          onChange={e => {
-                            const updated = [...(editHealth.medications || [])];
-                            updated[idx].dosage = e.target.value;
-                            setEditHealth({ ...editHealth, medications: updated });
-                          }}
-                          className="px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg text-xs font-bold"
-                        />
-                        <input
-                          type="text"
-                          placeholder="المدة (مثال: لمدة 5 أيام)"
-                          value={med.duration || ""}
-                          onChange={e => {
-                            const updated = [...(editHealth.medications || [])];
-                            updated[idx].duration = e.target.value;
-                            setEditHealth({ ...editHealth, medications: updated });
-                          }}
-                          className="px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg text-xs font-bold"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (await customConfirm("هل تريد حذف هذا الدواء من القائمة؟")) {
-                            const updated = (editHealth.medications || []).filter((_, i) => i !== idx);
-                            setEditHealth({ ...editHealth, medications: updated });
-                          }
-                        }}
-                        className="p-1.5 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* General Instructions & Notes */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
-                  تعليمات الاستخدام أو ملاحظات عامة
-                </label>
-                <textarea
-                  rows={2}
-                  value={editHealth.notes || ""}
-                  onChange={e => setEditHealth({ ...editHealth, notes: e.target.value })}
-                  placeholder="ملاحظات الطبيب، موعد المراجعة القادمة..."
-                  className="w-full px-3.5 py-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-teal-500/40"
-                />
-              </div>
-
-              {/* Buttons */}
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="submit"
-                  className="flex-1 py-3 bg-gradient-to-r from-teal-600 to-emerald-600 hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md shadow-teal-500/25 transition cursor-pointer"
-                >
-                  حفظ السجل الطبي والصورة 🏥💾
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowHealthModal(false);
-                    setEditHealth(null);
-                    setHealthImagePreview(null);
-                  }}
-                  className="px-4 py-3 bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 font-bold text-xs rounded-xl hover:bg-gray-200 transition cursor-pointer"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ─── FULL-SCREEN HIGH-RESOLUTION LIGHTBOX ─── */}
-      {lightboxImage && (
-        <div
-          className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in"
-          onClick={() => setLightboxImage(null)}
-        >
-          <div
-            className="relative max-w-4xl max-h-[95vh] w-full flex flex-col items-center justify-center"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="w-full flex items-center justify-between text-white pb-3 px-2">
-              <span className="font-black text-sm sm:text-base flex items-center gap-2">
-                <Stethoscope className="w-4 h-4 text-teal-400" />
-                <span>{lightboxImage.title}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setLightboxImage(null)}
-                className="p-2 rounded-full bg-white/10 hover:bg-white/25 text-white transition"
-              >
-                <X className="w-6 h-6" />
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-100 dark:border-zinc-800">
+            <div className="p-4 border-b border-gray-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-black text-gray-900 dark:text-white text-base">
+                {editDuty ? `تعديل مهمة (${selectedMember})` : `مهمة / واجب جديد لـ ${selectedMember}`}
+              </h3>
+              <button type="button" onClick={() => { setShowDutyModal(false); setEditDuty(null); }} className="p-1.5 rounded-full bg-gray-100 dark:bg-zinc-800">
+                <X className="w-4 h-4" />
               </button>
             </div>
+            <form onSubmit={handleSaveDuty} className="p-4 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1">عنوان الواجب / المهمة</label>
+                <input name="title" type="text" required defaultValue={editDuty?.title} placeholder="مثال: مراجعة الطبيب، حفظ السورة..." className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">تاريخ التنبيه المسرحي</label>
+                  <input name="dueDate" type="date" defaultValue={editDuty?.dueDate || todayStr()} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3 py-2.5 text-xs font-bold outline-none" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">الوقت</label>
+                  <input name="dueTime" type="time" defaultValue={editDuty?.dueTime || "18:00"} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3 py-2.5 text-xs font-bold outline-none" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1">الأولوية</label>
+                <select name="priority" defaultValue={editDuty?.priority || "مهم"} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none">
+                  <option value="عاجل">🔥 عاجل</option>
+                  <option value="مهم">⭐ مهم</option>
+                  <option value="عادي">📌 عادي</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1">ملاحظات (اختياري)</label>
+                <textarea name="notes" rows={2} defaultValue={editDuty?.notes} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2 text-xs font-bold outline-none" />
+              </div>
+              <button type="submit" className="w-full py-3 rounded-2xl bg-violet-600 text-white font-black text-sm shadow-md">
+                حفظ المهمة 🎭
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
-            <div className="rounded-2xl overflow-hidden max-h-[80vh] flex items-center justify-center bg-zinc-950 border border-white/10 shadow-2xl">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={lightboxFullRes || lightboxImage.url}
-                alt={lightboxImage.title}
-                className="max-h-[80vh] max-w-full object-contain"
-              />
+      {/* ─── MODAL: ADD / EDIT NEED ─── */}
+      {showNeedModal && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-100 dark:border-zinc-800">
+            <div className="p-4 border-b border-gray-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-black text-gray-900 dark:text-white text-base">إضافة ناقص لـ {selectedMember}</h3>
+              <button type="button" onClick={() => setShowNeedModal(false)} className="p-1.5 rounded-full bg-gray-100 dark:bg-zinc-800">
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <p className="text-[11px] text-gray-400 mt-2 text-center">
-              الصورة مؤرشفة بدقة كاملة للرجوع إليها مستقبلاً
-            </p>
+            <form onSubmit={handleSaveNeed} className="p-4 space-y-3">
+              <input name="title" type="text" required defaultValue={editNeed?.title} placeholder="اسم الغرض الناقص..." className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+              <input name="estimatedPrice" type="number" defaultValue={editNeed?.estimatedPrice} placeholder="السعر التقديري (د.ع)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+              <input name="notes" type="text" defaultValue={editNeed?.notes} placeholder="ملاحظة (اختياري)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none" />
+              <button type="submit" className="w-full py-3 rounded-2xl bg-pink-600 text-white font-black text-sm">حفظ الناقص</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL: DIRECT PURCHASE ─── */}
+      {showPurchaseModal && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-gray-100 dark:border-zinc-800">
+            <div className="p-4 border-b border-gray-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-black text-gray-900 dark:text-white text-base">إضافة مشترى مباشر لـ {selectedMember}</h3>
+              <button type="button" onClick={() => setShowPurchaseModal(false)} className="p-1.5 rounded-full bg-gray-100 dark:bg-zinc-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveDirectPurchase} className="p-4 space-y-3">
+              <input name="title" type="text" required placeholder="اسم المشترى (ملابس، علاج، لعبة...)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+              <div className="grid grid-cols-2 gap-2">
+                <input name="amount" type="number" required min={1} placeholder="المبلغ (د.ع)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+                <input name="date" type="date" defaultValue={todayStr()} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3 py-2.5 text-xs font-bold outline-none" />
+              </div>
+              <label className="flex items-center gap-2 p-2.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={purchaseAddToExpenses}
+                  onChange={(e) => setPurchaseAddToExpenses(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                <span>خصم المبلغ تلقائياً ضمن مصاريف الدورة الحالية</span>
+              </label>
+              <button type="submit" className="w-full py-3 rounded-2xl bg-emerald-600 text-white font-black text-sm">حفظ المشترى ✅</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL: ADD / EDIT HEALTH RECORD ─── */}
+      {showHealthModal && editHealth && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-zinc-900 rounded-3xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-gray-100 dark:border-zinc-800">
+            <div className="p-4 border-b border-gray-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-black text-gray-900 dark:text-white text-base">🩺 سجل صحي لـ {selectedMember}</h3>
+              <button type="button" onClick={() => { setShowHealthModal(false); setEditHealth(null); setHealthImagePreview(null); }} className="p-1.5 rounded-full bg-gray-100 dark:bg-zinc-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveHealthRecord} className="p-4 space-y-3 overflow-y-auto flex-1">
+              {(healthImagePreview || editHealth.imageUrl) && (
+                <img src={healthImagePreview || editHealth.imageUrl} alt="مرفق طبي" className="w-full max-h-40 object-contain rounded-2xl bg-gray-50 dark:bg-zinc-800 border" />
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-500 mb-1">نوع السجل</label>
+                  <select name="type" defaultValue={editHealth.type} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3 py-2.5 text-xs font-bold outline-none">
+                    {HEALTH_TYPES.map((t) => (
+                      <option key={t.key} value={t.key}>{t.emoji} {t.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-500 mb-1">التاريخ</label>
+                  <input name="date" type="date" defaultValue={editHealth.date || todayStr()} className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3 py-2.5 text-xs font-bold outline-none" />
+                </div>
+              </div>
+              <input name="title" type="text" required defaultValue={editHealth.title} placeholder="العنوان (مثال: تحليل دم شامل، سونار، أشعة...)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-sm font-bold outline-none" />
+              <input name="doctorOrClinic" type="text" defaultValue={editHealth.doctorOrClinic} placeholder="الطبيب / المختبر / العيادة" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none" />
+              <input name="diagnosisOrReason" type="text" defaultValue={editHealth.diagnosisOrReason} placeholder="التشخيص أو سبب الفحص" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none" />
+              <input name="diseases" type="text" defaultValue={(editHealth.diseases || []).join("، ")} placeholder="الأمراض (افصل بفاصلة)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none" />
+              <input name="symptoms" type="text" defaultValue={(editHealth.symptoms || []).join("، ")} placeholder="الأعراض (افصل بفاصلة)" className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold outline-none" />
+              <textarea name="findings" rows={2} defaultValue={editHealth.findings} placeholder="النتائج والملاحظات الطبية..." className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2 text-xs font-bold outline-none" />
+              <textarea name="instructions" rows={2} defaultValue={editHealth.instructions} placeholder="التعليمات والجرعات..." className="w-full bg-gray-50 dark:bg-zinc-800 rounded-2xl px-3.5 py-2 text-xs font-bold outline-none" />
+              <button type="submit" className="w-full py-3 rounded-2xl bg-teal-600 text-white font-black text-sm shadow-md">
+                حفظ السجل الصحي ✅
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox */}
+      {lightboxImage && (
+        <div className="fixed inset-0 z-[200] bg-black/85 flex items-center justify-center p-4" onClick={() => setLightboxImage(null)}>
+          <div className="max-w-2xl w-full space-y-2" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between text-white">
+              <span className="text-sm font-black">{lightboxImage.title}</span>
+              <button type="button" onClick={() => setLightboxImage(null)} className="p-2 rounded-full bg-white/15">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img src={lightboxImage.url} alt={lightboxImage.title} className="w-full max-h-[80vh] object-contain rounded-2xl" />
           </div>
         </div>
       )}
