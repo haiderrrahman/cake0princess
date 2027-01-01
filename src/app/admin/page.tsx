@@ -146,7 +146,7 @@ export default function AdminDashboard() {
     };
 
     const qOrders = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(200));
-    const qExp = query(collection(db, "expenses"), orderBy("createdAt", "desc"), limit(150));
+    const qExp = collection(db, "expenses");
     const qStore = query(collection(db, "store_sales"), orderBy("createdAt", "desc"), limit(100));
 
     const unsubOrders = onSnapshot(qOrders, (snap) => {

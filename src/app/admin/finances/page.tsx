@@ -205,10 +205,17 @@ export default function FinancesAdmin() {
     };
     fetchRevenue();
 
-    // 2. Real-time sync for expenses bounded to prevent delay
-    const q = query(collection(db, "expenses"), orderBy("createdAt", "desc"), limit(200));
-    const unsub = onSnapshot(q, (snap) => {
-      const exps = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+    // 2. Real-time sync for ALL expenses (without limit so salary debt & totals match إدارة المنزل 100%)
+    const unsub = onSnapshot(collection(db, "expenses"), (snap) => {
+      const toMs = (e: any) => {
+        if (e.createdAt?.toDate) return e.createdAt.toDate().getTime();
+        if (typeof e.createdAt?.seconds === "number") return e.createdAt.seconds * 1000;
+        const parsed = new Date(e.createdAt || e.date || 0).getTime();
+        return isNaN(parsed) ? 0 : parsed;
+      };
+      const exps = snap.docs
+        .map(d => ({ id: d.id, ...d.data() } as any))
+        .sort((a, b) => toMs(b) - toMs(a));
       setExpenses(exps);
     }, (err) => console.error("Finances expenses snapshot:", err));
 

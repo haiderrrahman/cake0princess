@@ -355,9 +355,8 @@ function AdminHubContent() {
     };
     window.addEventListener('backgroundUploadSuccess', handleBackgroundUpload);
     
-    // Real-time listener for recent expenses (speed limit 100)
-    const expQuery = query(collection(db, "expenses"), orderBy("createdAt", "desc"), limit(100));
-    const unsubExpenses = onSnapshot(expQuery, (snap) => {
+    // Real-time listener for ALL expenses (without limit so totals & salary debt match إدارة المنزل 100%)
+    const unsubExpenses = onSnapshot(collection(db, "expenses"), (snap) => {
       const exps = snap.docs.map(d => d.data()) as any[];
       const totalExpenses = exps.reduce((s, e) => s + Number(e.amount || 0), 0);
       
