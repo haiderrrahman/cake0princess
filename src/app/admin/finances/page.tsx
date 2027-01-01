@@ -13,6 +13,7 @@ const AddCakeInventoryModal = dynamic(() => import("@/components/AddCakeInventor
 const EditCakeInvoiceModal = dynamic(() => import("@/components/EditCakeInvoiceModal"), { ssr: false });
 
 import { getCachedFinancesStats, persistFinancesStats } from "@/lib/financesSync";
+import SalesAuditPanel from "@/components/SalesAuditPanel";
 import { normalizeArabicText } from "@/app/admin/home-finance/productCategories";
 
 const EXPENSE_CATEGORIES = [
@@ -100,6 +101,9 @@ export default function FinancesAdmin() {
   // Cake Materials scan state
   const [isScanCakeInvoiceOpen, setIsScanCakeInvoiceOpen] = useState(false);
   const [cakeInventoryItems, setCakeInventoryItems] = useState<any[]>([]);
+  const [auditSocialOrders, setAuditSocialOrders] = useState<any[]>([]);
+  const [auditAppOrders, setAuditAppOrders] = useState<any[]>([]);
+  const [auditStoreSales, setAuditStoreSales] = useState<any[]>([]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -118,6 +122,9 @@ export default function FinancesAdmin() {
         if (cakeInvSnap && !cakeInvSnap.empty) {
           setCakeInventoryItems(cakeInvSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
         }
+        setAuditAppOrders(ordersSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setAuditSocialOrders(extSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setAuditStoreSales(storeSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
 
         let totalRevenue = 0;
         let totalProfit = 0;
@@ -706,6 +713,16 @@ export default function FinancesAdmin() {
              <p className="text-xs font-black text-white">{stats.breakdown.appCakes.toLocaleString()} <span className="text-[8px] font-normal">د.ع</span></p>
           </div>
         </div>
+      </div>
+
+      {/* ═══════════════ جرد المبيعات والتوصيل (يومي / أسبوعي / شهري / حسب الفئة) ═══════════════ */}
+      <div className="px-5 mt-5 relative z-10">
+        <SalesAuditPanel
+          mode="finances"
+          socialOrders={auditSocialOrders}
+          appOrders={auditAppOrders}
+          storeSales={auditStoreSales}
+        />
       </div>
 
       {/* ═══════════════ EXPENSES CONTROLS & FILTER SYSTEM (MATCHING HOME FINANCE) ═══════════════ */}

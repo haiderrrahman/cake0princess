@@ -28,6 +28,7 @@ const ManualCakePurchaseModal = dynamic(() => import("@/components/ManualCakePur
 const CakeMaterialTimelineModal = dynamic(() => import("@/components/CakeMaterialTimelineModal"), { ssr: false });
 const EditCakeInvoiceModal = dynamic(() => import("@/components/EditCakeInvoiceModal"), { ssr: false });
 const CakeCostBreakdownModal = dynamic(() => import("@/components/CakeCostBreakdownModal"), { ssr: false });
+import SalesAuditPanel from "@/components/SalesAuditPanel";
 const MaterialPurchaseHistoryModal = dynamic(() => import("@/components/MaterialPurchaseHistoryModal"), { ssr: false });
 import { CakeMaterialPurchase, calculateItemConsumption } from "@/lib/cakeMaterialPurchases";
 import { customConfirm } from '@/lib/customConfirm';
@@ -1824,6 +1825,8 @@ function AdminHubContent() {
             {/* === EXTERNAL ORDERS TAB === */}
             {activeTab === "external" && (
               <div className="space-y-4">
+                <SalesAuditPanel mode="social" socialOrders={externalOrders} />
+
                 {/* Filters and Sorting Card */}
                 <div className="bg-white dark:bg-zinc-900 p-3.5 rounded-2xl border border-gray-100 dark:border-zinc-800 shadow-sm flex flex-col sm:flex-row gap-3 justify-between items-center mb-4">
                   <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5">

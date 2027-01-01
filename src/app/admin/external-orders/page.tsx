@@ -13,6 +13,7 @@ import "react-datepicker/dist/react-datepicker.css";
 import CustomerProfileModal from "@/components/CustomerProfileModal";
 import MapLink from "@/components/MapLink";
 import CakeCostBreakdownModal from "@/components/CakeCostBreakdownModal";
+import SalesAuditPanel from "@/components/SalesAuditPanel";
 import CustomerNameInput from "@/components/CustomerNameInput";
 import { CakeCostBreakdown } from "@/lib/cakeCostCalculator";
 import Pagination from "@/components/Pagination";
@@ -569,6 +570,10 @@ export default function ExternalOrdersAdmin() {
 
       {activeTab === "orders" && (
         <>
+      <div className="px-5 mb-4">
+        <SalesAuditPanel mode="social" socialOrders={orders} />
+      </div>
+
       {/* Visible Filter Grid (No Horizontal Scroll / Swipe) */}
       <div className="px-5 mb-6">
         <div className="flex flex-wrap gap-2 bg-white dark:bg-zinc-900 p-3 rounded-2xl border border-gray-100 dark:border-zinc-800 shadow-sm">
